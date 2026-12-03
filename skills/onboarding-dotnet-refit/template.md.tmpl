@@ -1,0 +1,40 @@
+# .NET personal instructions: Refit
+
+## Outgoing HTTP calls: Refit
+- Call other HTTP APIs through [Refit](https://www.reactiveui.net/documentation/refit/) clients: an interface with attributes, implemented by Refit's source generator. No hand-written `HttpClient` code, and never `new HttpClient()` per call.
+- Packages: `Refit` and `Refit.HttpClientFactory`; `Refit.Testing` in tests. Not `Refit.Reflection`.
+- **Generated clients with a JSON context.** Register with `AddRefitGeneratedClient<T>(context)`. The context needs `[JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]` (without it camelCase replies silently come back as default values) and a `[JsonSerializable]` for every request, reply and error type, lists included. A type missing from the context throws at call time. Never `allowReflectionFallback: true`.
+- Every interface method takes a `CancellationToken` and passes the caller's token. It also stops waits between retries.
+  ```csharp
+  public interface IOrdersApi
+  {
+      [Get("/orders/{id}")]
+      Task<Order> GetOrderAsync(Guid id, CancellationToken ct);
+  }
+
+  [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
+  [JsonSerializable(typeof(Order))]
+  [JsonSerializable(typeof(ProblemDetails))]
+  internal sealed partial class OrdersJsonContext : JsonSerializerContext;
+
+  builder.Services.AddRefitGeneratedClient<IOrdersApi>(OrdersJsonContext.Default)
+      .ConfigureHttpClient(static (sp, client) =>
+          client.BaseAddress = sp.GetRequiredService<IOptions<OrdersApiOptions>>().Value.BaseAddress)
+      .AddHttpMessageHandler(static () => new HttpRetryHandler(new HttpRetryOptions { MaxRetries = 3 }))
+      .AddAuthorizationHeaderValueProvider(static (sp, request, ct) =>
+          sp.GetRequiredService<ITokenService>().GetTokenAsync(ct));
+  ```
+- The base address and other settings come from options (see "Configuration: options pattern" in the Microsoft.Extensions instructions), never hard-coded.
+- **Retries: Refit's own `HttpRetryHandler`**, one per client. It retries 408, 429, 500, 502, 503, 504 and network errors with jittered backoff (1 s doubling to 30 s), and follows the server's `Retry-After`.
+  - It never retries POST or PUT by default. Set `RetryUnsafeMethods = true` only when the server dedupes with an idempotency key, and send that key per request, never in `DefaultRequestHeaders`.
+  - One retry layer only. Don't also add `AddStandardResilienceHandler()` or a Polly retry: stacked retries multiply the sends (two layers of 3 retries can send 16 times).
+  - Order: the retry handler first, the auth provider after it, so every retry fetches a fresh token.
+- **Timeouts:** `HttpClient.Timeout` is the total limit, outside the retries. Refit's `ResponseBodyTimeout` (100 s) covers reading the body. Raise `MaxResponseContentLength` (16 MiB) per client only when a reply really is bigger; stream large feeds with `IAsyncEnumerable<T>`.
+- A circuit breaker or hedging isn't in Refit. If a client really needs one, ask first, then add a Microsoft.Extensions.Http.Resilience handler with that strategy and no retry strategy in it.
+- **Auth:** `AddAuthorizationHeaderValueProvider(...)` with a token service; it runs in a fresh scope per request. Don't also set `RefitSettings.AuthorizationHeaderValueGetter`, and never capture a scoped service in the singleton `RefitSettings`.
+- **Errors:** `Task<T>` methods throw `ApiException` on an error status; read the body with `GetContentAsAsync<T>()`. A `problem+json` reply comes as `ValidationApiException`. Use `Task<IApiResponse<T>>` when an error status is a normal outcome you branch on (404 = not found).
+  - Map a failed call to your own coded problem at the edge (see "Error handling" in the ASP.NET Core instructions). Never pass the other API's error text through to your client.
+  - Set `RefitSettings.ExceptionRedactor` to strip the `Authorization` header and bodies from exceptions before they are logged. Transport errors skip the redactor; call it yourself in `TransportExceptionFactory`.
+- **Tests:** stub the remote API with `Refit.Testing`'s `StubHttp` and `CreateGeneratedClient<T>(...)`, then `VerifyAllCalled()`. An unmatched request throws, so tests fail loudly.
+- For Native AOT, set `<RefitRequireGeneratedRequests>true</RefitRequireGeneratedRequests>`, so a method that needs reflection fails the build (RF006).
+- Resilience for calls that aren't HTTP (database, queue) is not covered by Refit. EF Core has its own retrying execution strategy; don't wrap `DbContext` calls in Polly.

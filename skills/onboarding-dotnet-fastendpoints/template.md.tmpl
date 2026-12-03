@@ -1,0 +1,83 @@
+# .NET personal instructions: FastEndpoints
+
+## HTTP endpoints: FastEndpoints
+- Write every HTTP endpoint with [FastEndpoints](https://fast-endpoints.com/docs/get-started). Don't add minimal API `Map*` endpoints or MVC controllers next to them.
+- Packages: `FastEndpoints`; `FastEndpoints.OpenApi` for the OpenAPI document; `FastEndpoints.Security` for JWT or cookie auth; `FastEndpoints.Testing` in the test project. FluentValidation comes with `FastEndpoints`; don't add it separately.
+- Setup: `builder.Services.AddFastEndpoints()` and `app.UseFastEndpoints()`. For OpenAPI, call `.OpenApiDocument()` after `AddFastEndpoints()` and `app.MapOpenApi()`. Never call `services.AddOpenApi()` for these documents; it skips the FastEndpoints transformers.
+- **One endpoint class per use case** (request, endpoint, response). Derive from `Endpoint<TRequest, TResponse>` (or `Endpoint<TRequest>`, `EndpointWithoutRequest<TResponse>`), set the route and auth in `Configure()`, and do the work in `HandleAsync`. Send with `Send.OkAsync(...)`, `Send.NotFoundAsync()`, `Send.NoContentAsync()`.
+  ```csharp
+  public class MyEndpoint : Endpoint<MyRequest, MyResponse>
+  {
+      public override void Configure()
+      {
+          Post("/api/user/create");
+          AllowAnonymous();
+      }
+
+      public override async Task HandleAsync(MyRequest req, CancellationToken ct)
+      {
+          await Send.OkAsync(new()
+          {
+              FullName = req.FirstName + " " + req.LastName,
+              IsOver18 = req.Age > 18
+          });
+      }
+  }
+  ```
+- Configure with `Configure()` or with attributes, never both on one endpoint. Mixing them throws. House rule: `Configure()`.
+- **Auth:** endpoints are secure by default. Call `AllowAnonymous()` only on endpoints that really are public, as in the example above. Use `Roles(...)`, `Permissions(...)`, `Claims(...)` or `Policies(...)` in `Configure()`.
+- Never make an auth decision from an optional bound value: `[FromClaim(IsRequired = false)]`, `[FromHeader(IsRequired = false)]` or `[HasPermission(..., IsRequired = false)]` let the client supply it.
+- **Validation:** one `Validator<TRequest>` per request DTO, rules in its constructor. It is registered automatically and returns 400 on failure; don't validate input again in the handler. For business-rule errors in the handler use `AddError(r => r.Prop, "...")` then `ThrowIfAnyErrors()`, or `ThrowError("...")`.
+- **Singletons:** validators, mappers, pre/post processors and event handlers are singletons. Never constructor-inject a scoped service (a `DbContext`, for example) into them, and never keep per-request state in them. Resolve scoped services inside the method with `Resolve<T>()`, or create a scope with `IServiceScopeFactory`.
+- Post-processors run after the response is sent. They can't change the status, headers or body.
+- **Tests:** integration tests use `FastEndpoints.Testing`: an `AppFixture<Program>` (start Testcontainers in `SetupAsync`, swap services in `ConfigureServices`) and test classes deriving from `TestBase<TFixture>`. Call endpoints by type, not by route string: `App.Client.POSTAsync<MyEndpoint, MyRequest, MyResponse>(...)`, `GETAsync`, `PUTAsync`, `DELETEAsync`.
+- Native AOT: add `FastEndpoints.Generator`, use `WebApplication.CreateSlimBuilder(args)` with `AddFastEndpoints(DiscoveredTypes.All)`, and commit the generated serializer contexts.
+- **Scaffolding:** `dotnet new install FastEndpoints.TemplatePack`, then `dotnet new feat` for a new feature's files (endpoint, request, response, validator, mapper).
+- If endpoints aren't found at startup, the project's assembly name may be on the discovery skip list. Rename the project or add the assembly by hand.
+- **Settings** go in `app.UseFastEndpoints(c => ...)`. Use `c.Endpoints.RoutePrefix = "api"` for the route prefix, and a `Group<T>` class for config shared by a set of endpoints. Global configurator settings (roles, policies, tags, processors) add to the endpoint's own; they don't replace them.
+- **Errors:** see "Error handling" in the ASP.NET Core instructions, and "FastEndpoints with the shared ASP.NET Core rules" below.
+- **Versioning:** set `c.Versioning.Prefix = "v"` and mark endpoints with `Version(n)`. `Version(0)` counts as no version.
+- **Mapping:** map between DTOs and entities in a `Mapper<TRequest, TResponse, TEntity>` (`ToEntity`, `FromEntity`) and use `Endpoint<TRequest, TResponse, TMapper>`. Mappers are singletons: no state.
+- **Caching:** `ResponseCache(60)` only sets HTTP cache headers; nothing is stored on the server. For server-side caching use output caching: `Options(x => x.CacheOutput(...))`.
+- **Rate limiting:** `Throttle(...)` is not a security control; the client picks its own identity. Use the ASP.NET Core rate limiter (`Options(x => x.RequireRateLimiting("policy"))`) or the gateway.
+- **File uploads:** multipart is rejected until the endpoint calls `AllowFileUploads()`. For large files use `AllowFileUploads(dontAutoBindFormData: true)` with `FormFileSectionsAsync`, so the body isn't buffered.
+- **Idempotency:** `Idempotency()` needs `AddIdempotency()` and `app.UseOutputCache()`. The built-in store is in memory: it's lost on restart and not shared between servers. Use it only on endpoints that need it.
+- **Job queues:** you write the storage provider. Claim jobs atomically (no read-then-update), and use a pooled `DbContext` factory in the provider, since it's a singleton.
+
+## FastEndpoints with the shared ASP.NET Core rules
+
+These go with the ASP.NET Core instructions. Where the two differ, follow these.
+
+### Options
+- FastEndpoints validators, mappers and processors are singletons: use `IOptions<T>` or `IOptionsMonitor<T>` there, never `IOptionsSnapshot<T>`.
+
+### Errors
+- FastEndpoints has its own error handling. Where it differs from "Error handling" in the ASP.NET Core instructions, follow these:
+  - **Error shape:** turn on ProblemDetails for every error FastEndpoints sends: `app.UseFastEndpoints(c => c.Errors.UseProblemDetails())`. Without it, errors use FastEndpoints' own shape (`StatusCode`, `Message`, `Errors`).
+  - **Unexpected exceptions:** `app.UseDefaultExceptionHandler(useGenericReason: true, useProblemDetails: true)` before `app.UseFastEndpoints()`. Its defaults put the exception message in the response and use its own JSON shape; both flags are required. Set the `Microsoft.AspNetCore.Diagnostics.ExceptionHandlerMiddleware` log level to `None` so crashes aren't logged twice.
+  - **Mapping exceptions** (`DbUpdateConcurrencyException` → 409): the default handler can't do that. In that case drop `UseDefaultExceptionHandler()` and use ASP.NET Core's `AddProblemDetails()`, `AddExceptionHandler<UnexpectedErrorHandler>()` and `app.UseExceptionHandler()`. Never both.
+  - **Validation (400):** `Validator<T>` replaces the endpoint filter. Business-rule errors that belong to a field use `AddError(...)` and `ThrowIfAnyErrors()`. These throw inside FastEndpoints but are caught by the endpoint, so they don't count as "throwing for expected outcomes".
+  - **404, 409, 422 with a code:** make the response type a union and return from `ExecuteAsync`, the same `Problems` helper as in "Error handling" (ASP.NET Core instructions): `Endpoint<GetOrderRequest, Results<Ok<OrderResponse>, ProblemHttpResult>>`. For a plain 404 without a code, `Send.NotFoundAsync()` is fine. Keep `ThrowError(...)` for 400 validation-style errors.
+  - Union endpoints take JSON naming from the ASP.NET Core `JsonOptions`, not from `UseFastEndpoints`. Set it there.
+
+### Upload limits
+- On a FastEndpoints upload endpoint: `AllowFileUploads()` plus `MaxRequestBodySize(...)` in `Configure()`.
+
+### Authentication
+- FastEndpoints is secure by default already: an endpoint needs an authenticated user unless it calls `AllowAnonymous()`. Keep the fallback policy from "Locked by default" in the ASP.NET Core instructions for anything outside FastEndpoints.
+
+### Rate limits
+- On a FastEndpoints endpoint: `Options(x => x.RequireRateLimiting(RateLimitPolicies.Auth))` in `Configure()`. Not `Throttle(...)`: the client chooses the header it's keyed on.
+
+### Scalar
+- Map it next to the OpenAPI document, in Development only:
+  ```csharp
+  builder.Services.AddFastEndpoints().OpenApiDocument();
+
+  app.UseFastEndpoints();
+  if (app.Environment.IsDevelopment())
+  {
+      app.MapOpenApi();
+      app.MapScalarApiReference();
+  }
+  ```

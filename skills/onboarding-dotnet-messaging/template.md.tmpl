@@ -1,0 +1,13 @@
+# .NET personal instructions: messaging
+
+## Messaging, events and background jobs
+- **Outbox, always.** An event is saved in an outbox table in the same transaction as the change that caused it (`SaveChangesAsync` writes both). A background dispatcher sends it afterwards. Never publish to a broker after `SaveChanges` or inside the transaction without an outbox: a crash between the two loses the event or sends one for a change that rolled back.
+- **At-least-once delivery, exactly-once effects.** Every consumer can see the same message twice. Record handled message IDs in an inbox table (message ID + consumer name) in the consumer's own transaction, and write consumers that are safe to re-run anyway.
+- **Events are contracts:** records with the IDs and the facts that changed, in a contracts project owned by the publisher. Never rename or move a published event, and never remove a field; add a new event or a new optional field. No behavior in event types.
+- A consumer works from the event's data and its own store. It never reads the publisher's database.
+- **Failures:** retry with backoff, then move the message to a dead-letter queue and alert. Never drop it silently, never retry forever.
+- **One dispatcher:** run the outbox dispatcher in the worker host only, or with a lease, not in every API replica.
+- **Events and jobs are different.** "Something happened, react" is an event. "Do this every night" is a scheduled job: a `BackgroundService` with `PeriodicTimer` and `TimeProvider` for one or two simple loops, Hangfire (persistent storage) for real schedules. Don't fake schedules with events that publish themselves.
+- **Broker client:** one or two queues: the plain Azure Service Bus or RabbitMQ client. Many services, sagas, a transport abstraction: Rebus (MIT) or MassTransit (commercial license from v9; see the NuGet license rule in the .NET instructions). Ask the user before adding one.
+- Local development: the broker runs from the AppHost (`AddRabbitMQ`, the Service Bus emulator) or the dev compose file.
+- **Test the flow** with the real broker in a container (Testcontainers) or the outbox table: the change and its event commit together, a duplicate delivery has one effect, a failing consumer ends in the dead-letter queue.

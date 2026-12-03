@@ -1,0 +1,112 @@
+# .NET personal instructions: Microsoft.Extensions
+
+## Time: use TimeProvider, never DateTime.Now
+- Always get the current time from an injected `TimeProvider`: `timeProvider.GetUtcNow()`, or `GetLocalNow()` only when local time is truly needed. Never call `DateTime.Now`, `DateTime.UtcNow`, `DateTime.Today`, `DateTimeOffset.Now` or `DateTimeOffset.UtcNow` directly.
+- Take `TimeProvider` as a constructor parameter. Register it once with `services.AddSingleton(TimeProvider.System)`. Use `TimeProvider.System` directly only where there is no DI, such as `Program.cs` or a static entry point.
+- Timers, delays and elapsed time go through it too: `timeProvider.CreateTimer(...)`, `Task.Delay(delay, timeProvider)`, `timeProvider.GetTimestamp()` and `GetElapsedTime(...)` instead of `Stopwatch`.
+- In tests, use `FakeTimeProvider` from `Microsoft.Extensions.TimeProvider.Testing`: set the time with `SetUtcNow(...)` and move it with `Advance(...)`. Never wait on the real clock.
+- Don't write your own `IClock` or `IDateTimeProvider` interface. If the code already has one, keep using it, and don't mix the two in one class.
+
+## Logging: built-in `ILogger`
+- Use the built-in .NET logging (`Microsoft.Extensions.Logging`) and its providers. No Serilog, NLog or other logging library.
+- Inject `ILogger<T>`. No static loggers and no `Console.WriteLine` in app code.
+- **Structured events:** message templates with named placeholders, never string interpolation. `{OrderId}` becomes a queryable property; `$"..."` destroys it and allocates even when the level is off.
+  ```csharp
+  // BAD
+  logger.LogInformation($"Order {orderId} created for {customerId}");
+
+  // GOOD
+  [LoggerMessage(Level = LogLevel.Information, Message = "Order {OrderId} created for {CustomerId}")]
+  static partial void LogOrderCreated(ILogger logger, Guid orderId, Guid customerId);
+  ```
+- Write log calls as `[LoggerMessage]` partial methods. Plain `logger.Log*(...)` only for one-off startup logs, scripts and tests. `Log*` calls box value types, allocate a `params` array and parse the template on every call; the generated method does none of that and checks `IsEnabled` itself.
+  - Two shapes: an instance `partial` method in a class that has an `ILogger` primary-constructor parameter or field, or a `static partial` extension method (`this ILogger logger`) in one `Log` class per area.
+  ```csharp
+  public static partial class Log
+  {
+      [LoggerMessage(EventId = 2, Level = LogLevel.Error, Message = "Payment failed for {OrderId}")]
+      public static partial void PaymentFailed(this ILogger logger, Exception ex, Guid orderId);
+  }
+
+  logger.PaymentFailed(ex, orderId);
+  ```
+  - The method is `partial` and returns `void`. Placeholder names match parameter names (case doesn't matter). A parameter with no placeholder gives SYSLIB1015.
+  - The first `Exception` parameter is the exception. Don't put it in the message template.
+  - One `EventId` per message, unique within the class. Need the level at run time? Leave out `Level` and add a `LogLevel level` parameter.
+  - No `LoggerMessage.Define<...>` delegates in new code.
+- **Never log secrets or personal data:** no passwords, tokens, connection strings, emails, names or IPs. Log IDs (`{UserId}`).
+- **Levels:**
+
+  | Level | Use for |
+  |---|---|
+  | Debug | Diagnostic detail. Development only. |
+  | Information | Business events: order placed, job done. |
+  | Warning | Recoverable problems: retry fired, fallback used. |
+  | Error | A failed operation that needs attention. |
+  | Critical | The app can't go on. |
+
+- Set levels in `appsettings.{Environment}.json` under `Logging:LogLevel`, not in code. Production: `Default` at `Warning`, your own namespaces at `Information`, `Microsoft.AspNetCore` at `Warning`.
+- In containers, log JSON to the console (`builder.Logging.AddJsonConsole()`) and let the platform collect it.
+- **Correlation:** add request-wide values (correlation ID, tenant) once, in middleware, with `logger.BeginScope(new Dictionary<string, object> { ["CorrelationId"] = id })`. Turn on `IncludeScopes` in the console formatter so they're written. Send the same ID on outgoing `HttpClient` calls.
+- **Request logging:** if you need it, use `AddHttpLogging()`/`UseHttpLogging()` with only the fields you need. Never log request or response bodies or the `Authorization` header.
+- **Health checks:** two endpoints (`AddDbContextCheck` needs `Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore`). `/health/live` runs no dependency checks ("restart me?"); `/health/ready` runs the database and cache checks ("send traffic?"). One endpoint for both turns a slow database into a restart loop. Mark both `AllowAnonymous()`.
+  ```csharp
+  builder.Services.AddHealthChecks()
+      .AddDbContextCheck<AppDbContext>(tags: ["ready"]);
+
+  app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false }).AllowAnonymous();
+  app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = c => c.Tags.Contains("ready") }).AllowAnonymous();
+  ```
+- Timestamps come from the log provider. When a message needs a time you work out yourself, use `TimeProvider`.
+
+## Configuration: options pattern
+- **Never read `IConfiguration` in services.** Bind each section to a typed options class and inject that.
+  ```csharp
+  // BAD: stringly typed, no validation
+  public class OrderService(IConfiguration config)
+  {
+      public void Process() => Use(int.Parse(config["Database:CommandTimeout"]!));
+  }
+
+  // GOOD
+  public class OrderService(IOptions<DatabaseOptions> options)
+  {
+      public void Process() => Use(options.Value.CommandTimeoutSeconds);
+  }
+  ```
+- **Validate at startup**, so bad config fails the app at start, not on the first request. Never bare `Configure<T>(section)`.
+  ```csharp
+  public sealed class DatabaseOptions
+  {
+      public const string SectionName = "Database";
+
+      [Required]
+      public required string ConnectionString { get; init; }
+
+      [Range(1, 60)]
+      public int CommandTimeoutSeconds { get; init; } = 30;
+  }
+
+  builder.Services.AddOptions<DatabaseOptions>()
+      .BindConfiguration(DatabaseOptions.SectionName)
+      .ValidateDataAnnotations()
+      .ValidateOnStart();
+  ```
+- Rules that attributes can't express go in `.Validate(o => ..., "message")` before `.ValidateOnStart()`.
+- **Which interface:**
+  - `IOptions<T>`: read once, never changes. The default.
+  - `IOptionsSnapshot<T>`: re-read per request. It is scoped, so never inject it into a singleton.
+  - `IOptionsMonitor<T>`: singleton that sees changes (`CurrentValue`). Use it in singletons and background services that need live values.
+- Several configs of one type (two SMTP servers): named options, `AddOptions<SmtpOptions>("internal")`, read with `.Get("internal")`.
+- **Secrets never in source.** `appsettings.json` holds structure and safe defaults, with secrets left empty. Development: `dotnet user-secrets`. Production: environment variables or a secret store (Azure Key Vault).
+- Sources, later ones win: `appsettings.json`, `appsettings.{Environment}.json`, user secrets (Development only), environment variables, command line. Environment variables use `__` for nesting (`Database__ConnectionString`).
+
+## Dependency injection
+- **Constructor injection only** (primary constructors). No service locator (`IServiceProvider.GetService` in business code), no property injection.
+- **Group registrations per feature** in an `IServiceCollection` extension next to the code it registers: `services.AddOrders(configuration)`, returning `IServiceCollection`. `Program.cs` calls these; it doesn't list every service. Name them `Add<Feature>()`; `Use<Feature>()` is for middleware.
+- **Lifetimes:** scoped by default for services with dependencies; singleton only for stateless or thread-safe shared things (caches, clients, `TimeProvider`); transient for light, stateless helpers. `DbContext` is scoped (`AddDbContext`).
+- **Never let a longer lifetime hold a shorter one.** A singleton (or a `BackgroundService`, which is one) that needs a scoped service takes `IServiceScopeFactory` and creates a scope per unit of work (`CreateAsyncScope()`).
+- Turn on the checks so a wrong lifetime fails at startup, not in production: `builder.Host.UseDefaultServiceProvider(o => { o.ValidateScopes = true; o.ValidateOnBuild = true; });` in every environment (Development has them on by default).
+- An interface only where there is a real seam: more than one implementation, or an edge a test substitutes. Don't add `IFooService` for every `FooService`.
+- Several implementations picked at runtime: keyed services (`AddKeyedScoped<IPaymentGateway, StripeGateway>("stripe")` + `[FromKeyedServices("stripe")]`), not a hand-written factory with a `switch`.
+- Tests reuse the production `Add<Feature>()` methods and replace only the edges.

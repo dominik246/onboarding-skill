@@ -1,0 +1,65 @@
+# .NET personal instructions: EF Core
+
+## EF Core migrations
+- Add, remove and apply migrations only with the `dotnet ef` tooling: `dotnet ef migrations add <Name>`, `dotnet ef migrations remove`, `dotnet ef database update`, `dotnet ef migrations script`.
+- Never create, delete or edit migration files, `.Designer.cs` files or the model snapshot by hand.
+- If a migration is wrong, run `dotnet ef migrations remove`, fix the model or configuration, and add it again. Don't patch the generated code.
+- Already applied to your database? Roll back first with `dotnet ef database update <PreviousMigration>`, then remove it and add it again.
+- Already merged into the default branch? Don't recreate it. Fix it with a new migration (`dotnet ef migrations add <Name>`).
+
+## Database queries: parameters only, no raw SQL strings
+- Never write raw SQL with values built into the string: no concatenation, no `string.Format`, no `$"..."` passed to an API that runs it as-is.
+- EF Core: query with LINQ. When SQL is unavoidable, use `FromSql`, `SqlQuery` or `ExecuteSql`/`ExecuteSqlAsync` with an interpolated string, which EF Core turns into parameters. Don't use `FromSqlRaw`, `SqlQueryRaw` or `ExecuteSqlRaw`; if one is truly needed, pass every value as a `DbParameter`, never in the string.
+- Dapper: use `@name` placeholders and pass values as an anonymous object or `DynamicParameters` (`conn.QueryAsync<Order>("select * from orders where id = @id", new { id })`). Never put values into the SQL text.
+- Table and column names may go into the SQL text directly. The rule covers values only.
+
+## EF Core: model, queries and writes
+- **Never test EF Core in memory. Non-negotiable.** No `UseInMemoryDatabase`, no SQLite standing in for the real database, not even for "simple unit tests". Code that touches EF Core is tested against the real database engine with Testcontainers.
+- EF Core is the default ORM. The `DbContext` already is the unit of work: inject it, don't wrap it in a repository or another unit of work. Asked for a generic repository? Explain why not and ask whether the user still wants it before writing one.
+- Pin the EF Core packages to the major version that matches the target framework (`net10.0` → `10.0.x`, `net11.0` → `11.0.x`). An unversioned `dotnet add package` takes the newest major, which may not support your framework.
+- **Model:** one `IEntityTypeConfiguration<T>` per entity, loaded with `modelBuilder.ApplyConfigurationsFromAssembly(...)`. Keep the context thin. Set decimal precision (`HasPrecision(18, 2)`), store enums as strings (`HasConversion<string>()`), and map strongly typed IDs with a value converter.
+- Value objects without identity are complex types (`ComplexProperty(...)`, optional `ToJson()`), not owned types.
+- **Reads are projections:** `.Select(...)` into a DTO. No tracking, no over-fetching. If you must return entities from a read, add `AsNoTracking()` (`AsNoTrackingWithIdentityResolution()` with `Include`).
+- Never lazy loading (`UseLazyLoadingProxies`): it hides N+1 queries. Use `Include` or a projection.
+- Filter, sort and page in the database. Never `ToListAsync()` first and filter in C#.
+- Two or more collection `Include`s multiply rows: add `AsSplitQuery()` with a total `OrderBy(...).ThenBy(o => o.Id)`.
+- **Paging:** `Skip`/`Take` only for small tables and page-number UIs. Feeds, infinite scroll and big tables use keyset paging on an indexed `(CreatedAt, Id)`, with the cursor sent as an opaque string.
+  ```csharp
+  // BAD: the database reads and drops 500,000 rows
+  var page = await db.Orders.OrderBy(o => o.CreatedAt).Skip(500_000).Take(50).ToListAsync(ct);
+
+  // GOOD: seek past the last row seen; Id breaks ties between equal timestamps
+  var page = await db.Orders
+      .Where(o => o.CreatedAt > lastCreatedAt || (o.CreatedAt == lastCreatedAt && o.Id > lastId))
+      .OrderBy(o => o.CreatedAt).ThenBy(o => o.Id)
+      .Take(50).ToListAsync(ct);
+  ```
+- **Writes:** tracked entities plus `SaveChangesAsync(ct)`, always awaited. For bulk changes use `ExecuteUpdateAsync`/`ExecuteDeleteAsync`; never load rows just to change one column. These skip `SaveChanges` interceptors, so set audit columns yourself.
+  ```csharp
+  await db.Orders
+      .Where(o => o.Status == OrderStatus.Pending && o.CreatedAt < cutoff)
+      .ExecuteUpdateAsync(s => s
+          .SetProperty(o => o.Status, OrderStatus.Expired)
+          .SetProperty(o => o.UpdatedAt, clock.GetUtcNow()),
+          ct);
+  ```
+- Audit columns (`CreatedAt`, `UpdatedAt`) go in a `SaveChangesInterceptor` that takes a `TimeProvider`.
+- **Query filters** (soft delete, tenant) are named, so one can be turned off without the other: `HasQueryFilter("SoftDelete", o => !o.IsDeleted)`, then `IgnoreQueryFilters(["SoftDelete"])`. A second unnamed `HasQueryFilter` silently replaces the first.
+- A filter reads a member of the `DbContext` (`o.TenantId == CurrentTenantId`), never a static or an outside field. That value gets baked into the cached model and every tenant sees the first tenant's data. Tenant filters go in `OnModelCreating`, not in an `IEntityTypeConfiguration<T>`.
+- Joins: prefer a navigation property. For unmapped keys use `LeftJoin`/`RightJoin` (EF Core 10), not `GroupJoin` + `SelectMany` + `DefaultIfEmpty`.
+- Hot-path queries with a fixed shape may use `EF.CompileAsyncQuery`.
+- **Async all the way:** `ToListAsync`, `FirstOrDefaultAsync`, `SaveChangesAsync`, never the blocking versions in app code.
+- **No queries in loops.** Load the set once: `db.Orders.Where(o => orderIds.Contains(o.Id))`, not `FindAsync` per ID.
+- **Lifetime:** the `DbContext` is scoped, one per request. A background service creates a scope per unit of work (`IServiceScopeFactory.CreateAsyncScope()`). Singletons and long-lived objects use `IDbContextFactory<T>` and create a fresh context per operation. Never keep a `DbContext` in a singleton.
+- **Transient failures:** turn on the provider's retrying execution strategy (`EnableRetryOnFailure()`). With it on, a manual transaction must run inside `db.Database.CreateExecutionStrategy().ExecuteAsync(...)`, with `BeginTransactionAsync` inside the callback, so the whole unit is retried.
+  ```csharp
+  var strategy = db.Database.CreateExecutionStrategy();
+  await strategy.ExecuteAsync(async () =>
+  {
+      await using var transaction = await db.Database.BeginTransactionAsync(ct);
+      // ... changes ...
+      await db.SaveChangesAsync(ct);
+      await transaction.CommitAsync(ct);
+  });
+  ```
+- **Migrations:** review every generated migration for data loss, indexes and constraint names. Never migrate at app startup (`Database.Migrate()` in the API). Apply them from a dedicated migration service that runs before the app and exits, or from an idempotent script (`dotnet ef migrations script --idempotent`) in the deploy.

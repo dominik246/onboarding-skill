@@ -1,0 +1,210 @@
+# .NET personal instructions: C#
+
+## Concurrency: pick the simplest tool
+- **Start with `async`/`await`.** Move up only for a concrete need. Best of all, design shared mutable state away: immutable data, message passing, one owner per piece of state.
+- **Which tool:**
+
+  | Need | Use |
+  |---|---|
+  | Wait for I/O (HTTP, database, files) | `async`/`await` |
+  | A few independent calls at once | `Task.WhenAll` |
+  | Many async calls with a cap on how many run at once | `Parallel.ForEachAsync` with `MaxDegreeOfParallelism` |
+  | CPU-bound work over a collection | `Parallel.ForEach` |
+  | Work queue, producer/consumer | bounded `Channel<T>` read by a `BackgroundService` |
+  | Periodic work | `PeriodicTimer` with the injected `TimeProvider` (`new PeriodicTimer(period, timeProvider)`) |
+  | First of several, timeout with fallback | `Task.WhenAny`, or a linked `CancellationTokenSource` with `CancelAfter` |
+
+- **When state must be shared,** in this order: redesign so it isn't shared; `System.Collections.Concurrent`; a `Channel<T>` with one reader that owns the state; a lock as the last resort.
+- **Locks:** short critical sections only, no I/O inside. Lock on a `System.Threading.Lock` field (.NET 9+), not `object`. A lock can't span an `await`; for async mutual exclusion use `SemaphoreSlim(1, 1)` with `WaitAsync(ct)` and `Release()` in `finally`.
+- `ConcurrentDictionary.GetOrAdd`/`AddOrUpdate` are thread-safe but not atomic: the factory can run more than once at the same time. When it's expensive or has side effects, store `Lazy<T>` (or `Lazy<Task<T>>`) values.
+- **Never block on async:** no `.Result`, `.Wait()` or `.GetAwaiter().GetResult()`. No `async void` except event handlers.
+- **Every async method takes a `CancellationToken`** and passes it on. Don't drop the one from the request or `stoppingToken`.
+- **No fire-and-forget in a web app.** No `_ = Task.Run(...)` or new `Thread` from a request: the work dies with the process and its exceptions vanish. Hand it to a `BackgroundService` through a `Channel<T>`, or to a real queue when it must survive restarts.
+- **Bounded channels** (`Channel.CreateBounded`) with a `FullMode` you chose. An unbounded channel turns a slow consumer into a memory leak.
+- **Unbounded fan-out floods the dependency.** `Task.WhenAll(items.Select(CallApiAsync))` over 10,000 items opens 10,000 calls at once. Cap it:
+  ```csharp
+  // BAD — one call per item, all at once; results.Add races
+  var results = new List<Quote>();
+  await Task.WhenAll(items.Select(async item => results.Add(await client.GetQuoteAsync(item.Id, ct))));
+
+  // GOOD — at most 8 in flight, thread-safe collection
+  var results = new ConcurrentQueue<Quote>();
+  await Parallel.ForEachAsync(
+      items,
+      new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = ct },
+      async (item, token) => results.Enqueue(await client.GetQuoteAsync(item.Id, token)));
+  ```
+- A `DbContext` is not thread-safe: never run two queries on one context at once (no `Task.WhenAll` over the same context). See "EF Core: model, queries and writes" in the EF Core instructions for lifetime.
+- App code doesn't need `ConfigureAwait(false)` (ASP.NET Core has no synchronization context). Library code that may run elsewhere uses it.
+- Actors, Rx and stream libraries only when the user asks for them; they're a project-wide choice.
+
+## Type design for performance
+- **Seal classes** not designed for inheritance, records included. It lets the JIT devirtualize calls and says "not an extension point". `CA1852` flags internal types that could be sealed.
+- **Structs:** only for small (about 16 bytes or less), immutable values, and always `readonly` (`readonly record struct OrderId(Guid Value)`). A mutable struct gets copied behind your back. Anything bigger, long-lived or shared stays a class.
+  - A struct fits when it is one logical value like a primitive (a measurement, a coordinate, an amount, an ID wrapper), needs no inheritance and is rarely boxed. Stored mostly as `object` or a non-generic interface, boxing eats the gain: use a `record` class.
+  - `default(T)` always exists, all zeros, and skips the constructor's validation. Make zero a valid state, or use a class.
+  - Never a plain `record struct`: its properties are read-write.
+- **Static when there's no state:** pure logic with no dependencies goes in `static` methods (`CA1822` marks instance members that could be static). Don't turn a class with real dependencies into statics with ten parameters; that's what DI is for.
+- **Materialize once:** one `ToList()`/`ToArray()` at the end of a LINQ chain, never `ToList()` in the middle. Don't enumerate an `IEnumerable<T>` twice; materialize it once if you need it twice.
+- **Collections at boundaries:**
+
+  | Case | Type |
+  |---|---|
+  | Return from a public API | `IReadOnlyList<T>` / `IReadOnlyCollection<T>`, never the internal `List<T>` |
+  | Built once, read many times (lookups, config maps) | `FrozenDictionary<TKey, TValue>` / `FrozenSet<T>` (`ToFrozenDictionary()`) |
+  | Building inside a method | `List<T>`, returned as read-only |
+  | Streamed, maybe not fully read | `IAsyncEnumerable<T>` with `[EnumeratorCancellation]` |
+
+- **`ValueTask`** only on hot paths that usually finish synchronously (a cache hit). Real I/O returns `Task`. Never await a `ValueTask` twice, and never read `.Result` before it completes. Unsure → `Task`.
+- **Spans for parsing and buffers:** take `ReadOnlySpan<char>`/`ReadOnlySpan<byte>` in synchronous parsing code and `ReadOnlyMemory<T>` in async code; slice instead of `Substring`. Small fixed buffers: `stackalloc`. Large ones: `ArrayPool<T>.Shared.Rent`, `Return` in `finally`, clear it if it held secrets.
+  - Slicing to read or parse goes through spans: `line.AsSpan(7)`, not `line.Substring(7)`; `IndexOf` and ranges on the span, not `Split`. APIs with a `ReadOnlySpan<char>` overload (`int.Parse`, `TryParse`, `StartsWith`, `Equals`, `IndexOf`) take the span (CA1846).
+  - A range on an array or a string copies: `array[a..b]` makes a new array, `str[a..b]` a new string. For a view, slice the span: `array.AsSpan()[a..b]` (CA1833).
+  - `Span<T>` is a `ref struct`: no class fields, no boxing, no lambda capture, no use across `await`. Stored or async → `Memory<T>`/`ReadOnlyMemory<T>`, and call `.Span` where you use it.
+  - Need a `string` at the end? One `new string(span)` at the end, not one per step.
+  - `stackalloc` memory isn't zeroed. Cap the size and fall back to an array above the cap.
+- Measure before optimizing past these defaults: BenchmarkDotNet for code, a profiler or `dotnet-counters` for the app. Readable code first in anything that isn't hot.
+
+## C# language: modern features
+- Write the newest C# the project's SDK supports. Rules marked **C# 15** need a `net11.0` project; on `net10.0` skip them and don't raise `LangVersion`.
+
+### Primary constructors
+- Classes and structs that take dependencies or required values use a primary constructor. No constructor that only copies parameters into fields.
+- A primary-constructor parameter is a parameter, not a field: no `this.service`. When a member uses it, the compiler captures it in a hidden field that is **mutable**. Never assign to it.
+- Need `readonly` or a null check? Assign it to a field once (`private readonly IService _service = service ?? throw new ArgumentNullException(nameof(service));`) and use only the field. Using both gives CS9124.
+- Other constructors chain with `: this(...)`. A class with a primary constructor has no implicit parameterless constructor.
+
+### `required` members
+- Data shapes (DTOs, request models, options, deserialized types) mark must-have members `required` with `init`. No eight-parameter constructor, no `= null!`. Optional members keep a default.
+- `required` checks that a value was set, not that it is valid. Rules between values (`Start < End`, a valid email) go in a validating constructor. Rule of thumb: data shape → `required init`; values that must be valid together → constructor.
+- Not for types used as `T : new()`, for interface members or for positional record parameters.
+- `[SetsRequiredMembers]` on a constructor is a promise the compiler doesn't check. Put it only on a constructor that really sets every required member.
+
+### Records
+
+  | Want | Use |
+  |---|---|
+  | Data with value equality | `record` (sealed, see "Type design") |
+  | Small data value, no heap | `readonly record struct` |
+  | Identity, behavior, changing state, EF Core entity | `class` |
+  | One of a fixed set of your own types (**C# 15**) | `closed` base record + sealed leaf records |
+  | One of unrelated types (**C# 15**) | `union` |
+
+- Records for DTOs, requests and responses, messages, events, commands, value objects (`Money`, `DateRange`) and keys. Never a tuple for a domain type.
+- **Never for EF Core entities:** EF tracks by reference and value equality breaks it. Never for objects with identity (a session, a connection, a service).
+- Traps:
+  - Immutability is shallow. A list inside an `init` property can still change, and `with` copies the same list reference.
+  - Collections compare by reference: two records holding equal arrays are not equal. Use an immutable value type, or write `Equals(R? other)` and `GetHashCode` yourself.
+  - Equality includes the run-time type: a `Teacher` and a `Student` with the same data are not equal.
+  - A computed property set in an initializer goes stale after `with`. Write it as `=> ...`.
+  - `Deconstruct` covers positional parameters only.
+- Attribute on a generated property: `[property: JsonPropertyName("first")] string First`.
+
+### Collection expressions
+- Always build collections with `[...]`: no `new List<T> { }`, `new[] { }`, `Array.Empty<T>()`, `ImmutableArray.Create(...)` or builders. Merge with spreads: `[.. first, 0, .. second]`. Empty defaults: `public string[] Tags { get; init; } = [];`. IDE0300–IDE0306 flag the old forms.
+- A collection expression has no type of its own, so the type goes on the left: `List<int> ids = [1, 2, 3];`.
+- **C# 15:** a capacity or comparer goes in a `with(...)` first element. No exception for `new HashSet<T>(comparer)` is left.
+  ```csharp
+  List<string> names = [with(capacity: values.Count), .. values];
+  HashSet<string> tags = [with(StringComparer.OrdinalIgnoreCase), "api", "Api"];
+  ```
+
+### `var` everywhere
+- Always `var` (the `.editorconfig` sets `csharp_style_var_elsewhere = true`). Type not clear from the right side? Fix the name (`shippedOrder`, not `result`), not the declaration. Only exception: collection expressions, above.
+
+### Pattern matching
+- Use patterns instead of null checks, casts and `&&` chains. One pattern per test.
+  ```csharp
+  // BAD
+  if (item != null && item.SubItem == 1)
+  var circle = shape as Circle;
+  if (circle != null && circle.Radius > 0) { ... }
+
+  // GOOD
+  if (item is { SubItem: 1 })
+  if (shape is Circle { Radius: > 0 } circle) { ... }
+  ```
+- `is null` and `is not null`, never `== null`.
+- Reach for: relational and logical patterns (`code is >= 200 and < 300`), several properties at once (`order is { Status: OrderStatus.Paid, Total: > 0 }`), list patterns (`args is [var first, .., var last]`, `items is []`), positional patterns (`point is (0, var y)`), and `switch` expressions instead of `if`/`else if` ladders over one value.
+- Nested property → extended property pattern: `order is { Customer.Address.Country.Code: "US" }`, not `{ Customer: { Address: { ... } } }` (IDE0170).
+- Type test + cast + variable is one `is` pattern. Guards stay flat: `if (shape is not Circle circle) { return 0; }`, then use `circle`.
+- The variable goes after the property pattern (`{ Length: > 0 } s`, CS8525). No variables inside `or` or `not` (CS8780), except that guard.
+- Keep it readable. A pattern that needs a pause goes into a named property (`order.IsDomesticUs`). No `when` that repeats what a pattern can say, no side effects in patterns.
+
+### Raw string literals
+- Strings with quotes, backslashes or several lines (JSON, SQL, XML, regex, paths, test data) are raw string literals (`"""`). Never `\"`, `\\` or `@"..."`. Short plain text stays `"..."`.
+- Multi-line: opening and closing quotes on their own lines. Whitespace left of the closing quotes is cut from every line. Text contains `"""`? Open with four quotes.
+- Interpolating into text that has braces: start with `$$"""`. A single brace is then literal, and a doubled brace pair marks the hole. More brace runs in the text than `$` signs? Add a `$`.
+- SQL in a raw string still follows "parameters only".
+
+### `field` keyword
+- A property with a small bit of logic (null check, trim, lazy init, change notification) uses `field`. Never a hand-written backing field for that.
+  ```csharp
+  public string Email
+  {
+      get;
+      set => field = value?.Trim().ToLowerInvariant() ?? string.Empty;
+  }
+  ```
+- Logic across several fields or properties → a real field and a method.
+- A type with a member named `field`: inside accessors `field` now means the keyword. Rename the member.
+
+### Extension members
+- New extension code uses `extension(...)` blocks, grouped by receiver. Something that reads like a property (`IsEmpty`) is an extension property, not a `GetX()` method.
+- Existing `this` extension methods stay. Converting them changes nothing for callers and the IL is the same.
+- **C# 15:** extension indexers (`public Cell this[int row, int column] => ...` in an `extension(Grid grid)` block). The block must name its receiver. Keep them cheap: an indexer over `IEnumerable<T>` that calls `ElementAt` looks O(1) and is O(n).
+- Extension members can't be used inside `IQueryable` lambdas. Expression trees can't hold them.
+
+### Unions and closed hierarchies (C# 15)
+- A value that is one of a fixed set of types is a `union` (unrelated or existing types) or a `closed` base record with sealed leaf records (your own hierarchy). Not `object`, a marker interface or a result class with nullable fields.
+  ```csharp
+  public union Pet(Cat, Dog);
+
+  public closed record Shape;
+  public sealed record Circle(double Radius) : Shape;
+  public sealed record Square(double Length) : Shape;
+
+  double Area(Shape shape) => shape switch
+  {
+      Circle c => Math.PI * c.Radius * c.Radius,
+      Square s => s.Length * s.Length,
+  };
+  ```
+- **No `_ =>` arm** on a switch over a union or a closed type. The compiler checks every case, so adding a case later breaks the build exactly where code needs updating.
+- `closed` fixes only the direct subclasses. A non-closed subclass can be extended from another assembly; mark middle levels `closed` too.
+- JSON: on a closed base use `[JsonPolymorphic(InferClosedTypePolymorphism = true)]`, not a `[JsonDerivedType]` list. Adding one `[JsonDerivedType]` replaces the inferred list.
+- Union cases that look the same in JSON (two object types) need `[JsonUnion(TypeClassifier = typeof(JsonUnionTypeStructuralClassifier))]` or a custom classifier.
+- In ASP.NET Core, unions bind from the JSON body only. Never from route, query, header or form.
+- No union properties on EF Core entities. EF has no mapping for them.
+
+### Loops: labeled `break` and `continue` (C# 15)
+- A nested loop that needs an early exit: first try a method that returns. Otherwise use `break outer;` or `continue outer;` with the label directly on the loop. Never a flag variable or `goto`. IDE0410 flags those.
+
+### Newer .NET APIs: use them, drop the old way
+
+  | Use | Instead of | Needs |
+  |---|---|---|
+  | `EqualityComparer<T>.Create(x => x.Key)` | a hand-written comparer class | `net11.0` |
+  | `EqualityComparer<T>.Create(equals, getHashCode)` | a hand-written comparer class | .NET 8+ |
+  | `LeftJoin` / `RightJoin` | `GroupJoin` + `SelectMany` + `DefaultIfEmpty` | .NET 10+ |
+  | `FullJoin` | a left join + a right join + `Union` | `net11.0` |
+  | Tuple overloads of `Join`, `GroupJoin`, `LeftJoin`, `RightJoin` | a `(o, i) => new { o, i }` selector | `net11.0` |
+  | `Process.RunAndCaptureTextAsync("git", ["status"])`, `Process.Run`, `TryGetProcessById` | wiring `OutputDataReceived`, try/catch on `GetProcessById` | `net11.0` |
+  | `ReadOnlyMemoryStream`, `WritableMemoryStream`, `ReadOnlySequenceStream`, `StringStream` | copying into a `MemoryStream` or `byte[]` | `net11.0` |
+  | `AsyncValidationAttribute`, `IAsyncValidatableObject`, `Validator.ValidateObjectAsync` | sync-over-async in `IsValid` | `net11.0` |
+  | `IAsyncStartupValidator` | `IStartupValidator` (obsolete) | `net11.0` |
+  | `JsonSerializer.SerializeAsyncEnumerable(stream, items, topLevelValues: true)` | writing JSON Lines by hand | STJ 11 package |
+  | `DeserializeAsyncEnumerable(..., topLevelValues: true)` | splitting JSON Lines by hand | .NET 10+ |
+  | `Random.Shared.NextInteger<T>()`, `NextBinaryFloat<T>()` | casting from `Next()` | `net11.0` |
+  | `string.Contains/IndexOf/Split/Trim(Rune)` | `rune.ToString()` first | `net11.0` |
+
+- Join tuple overloads: the unmatched side is `default`. Check for null.
+- `AsyncValidationAttribute`: its sync `IsValid` usually throws, so only the async `Validator` methods work with it.
+
+## Nullable reference types
+- `<Nullable>enable</Nullable>` in every project. New project templates turn it on; check older projects and `Directory.Build.props`, and add it there when it's missing.
+- Nullable warnings are errors: `<WarningsAsErrors>$(WarningsAsErrors);nullable</WarningsAsErrors>` (or `TreatWarningsAsErrors`). A legacy project that can't build that way turns it on file by file with `#nullable enable`, never the reverse in new code.
+- `T?` only where null is a real, expected value. Everything else is non-nullable.
+- Non-nullable members get a value: constructor, `required` + `init`, or `[MemberNotNull]` on the helper that sets them. No `= null!` or `default!` to quiet the compiler.
+- **No `!` to silence a warning.** Fix the flow or add a nullable attribute (`[NotNullWhen(true)]` on `TryGet...`, `[return: NotNullIfNotNull(...)]`). Use `!` only where a real invariant guarantees non-null, with a comment that says which. No `#pragma warning disable` for `CS86xx`.
+- Guard public entry points: `ArgumentNullException.ThrowIfNull(x)`, `ArgumentException.ThrowIfNullOrEmpty(s)`. Inside the code, trust the types.
+- A method that may not find something returns `T?` (`FindOrder`); one that must find it throws (`GetOrder`). Name them so callers can tell.

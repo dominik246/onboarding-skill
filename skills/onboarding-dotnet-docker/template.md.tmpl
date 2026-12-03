@@ -1,0 +1,72 @@
+# .NET personal instructions: Docker
+
+## Container images for the app
+- **No Dockerfile for a plain API or worker.** Use SDK container publish: set the properties in the `.csproj` and run `dotnet publish --os linux --arch x64 /t:PublishContainer`. Always pass `--os linux` (on Windows you may get a Windows image otherwise).
+  ```xml
+  <PropertyGroup>
+    <ContainerRepository>mycompany/myapp-api</ContainerRepository>
+    <ContainerFamily>noble-chiseled</ContainerFamily>
+  </PropertyGroup>
+  ```
+- Write a Dockerfile only when you need OS packages (`apt-get`), native libraries, custom build steps or a non-.NET stage. Azure Functions also need one.
+- **Dockerfile rules:**
+  - Multi-stage always: build in `mcr.microsoft.com/dotnet/sdk`, run in `mcr.microsoft.com/dotnet/aspnet` (or `dotnet/runtime` for a worker). Never run the app from the SDK image.
+  - Copy the `.csproj` files, `Directory.Build.props` and `Directory.Packages.props` first, run `dotnet restore`, then copy the rest. Copying everything before restore breaks the NuGet layer cache on every source change.
+  - Never run as root. Add `USER app` in the runtime stage.
+  - Add a `.dockerignore` that leaves out `.git`, `.vs`, `bin`, `obj`, `node_modules` and the tests.
+  ```dockerfile
+  FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+  WORKDIR /src
+  COPY ["src/MyApp.Api/MyApp.Api.csproj", "src/MyApp.Api/"]
+  COPY ["Directory.Build.props", "Directory.Packages.props", "./"]
+  RUN dotnet restore "src/MyApp.Api/MyApp.Api.csproj"
+  COPY . .
+  RUN dotnet publish "src/MyApp.Api/MyApp.Api.csproj" -c Release -o /app/publish --no-restore
+
+  FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+  WORKDIR /app
+  USER app
+  COPY --from=build /app/publish .
+  EXPOSE 8080
+  ENTRYPOINT ["dotnet", "MyApp.Api.dll"]
+  ```
+- **Health checks:** expose `/health/live` and let the orchestrator probe it (Kubernetes `httpGet`). No `HEALTHCHECK` in the image: the `aspnet` and chiseled images have no shell, curl or wget. Never use the app binary as the probe; that starts a second instance.
+- **Compose for local development:** pass connection strings through environment variables (`ConnectionStrings__Default=...`) and use `depends_on` with `condition: service_healthy` on the database.
+- **Secrets:** environment variables or mounted secrets, never baked into the image.
+
+### Docker anti-patterns
+- **Don't use the SDK image at runtime.** It is 900 MB+ and ships compilers.
+  ```dockerfile
+  # BAD
+  FROM mcr.microsoft.com/dotnet/sdk:10.0
+  COPY . .
+  RUN dotnet run
+
+  # GOOD: build stage in sdk, runtime stage in aspnet (~200 MB)
+  FROM mcr.microsoft.com/dotnet/aspnet:10.0
+  ```
+- **Don't copy everything before restore.** Any source change then breaks the NuGet cache layer.
+  ```dockerfile
+  # BAD
+  COPY . .
+  RUN dotnet restore
+
+  # GOOD: project files first, restore, then the rest
+  COPY ["src/MyApp.Api/MyApp.Api.csproj", "src/MyApp.Api/"]
+  RUN dotnet restore "src/MyApp.Api/MyApp.Api.csproj"
+  COPY . .
+  ```
+- **Don't run as root.**
+  ```dockerfile
+  # BAD
+  FROM mcr.microsoft.com/dotnet/aspnet:10.0
+  COPY --from=build /app .
+  ENTRYPOINT ["dotnet", "MyApp.Api.dll"]
+
+  # GOOD
+  FROM mcr.microsoft.com/dotnet/aspnet:10.0
+  USER app
+  COPY --from=build /app .
+  ENTRYPOINT ["dotnet", "MyApp.Api.dll"]
+  ```
+- **Don't fight the SDK publisher with a Dockerfile.** A Dockerfile that only restores, publishes, copies, sets `USER app`, `EXPOSE` and `ENTRYPOINT` repeats what MSBuild already does. For a standard API or worker, set `<ContainerFamily>noble-chiseled</ContainerFamily>` in the `.csproj` and drop the Dockerfile. Keep it only for `apt-get`, native libraries or extra build stages.

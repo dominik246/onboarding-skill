@@ -1,0 +1,112 @@
+# Targets
+
+- `<root>` is repo root (project scope) or `~` (global scope).
+- `<pack>` is pack id, for example `dotnet`.
+- Every copy holds pack's source file, `<root>/.onboarding/<pack>.md`, with agent's frontmatter on top.
+
+## Source of truth
+
+| File | Content |
+|---|---|
+| `<root>/.onboarding/<pack>.md` | one per pack: body in managed block, plus any user text |
+| `<root>/.onboarding/state.json` | see `state-schema.md` |
+| `<root>/.onboarding/.gitignore` | `*` |
+
+## Detect agents
+
+- Agent counts as present if any of its listed paths exists.
+- This only picks agents. Packs never chosen by detection.
+
+| Agent | Project signs | Home signs |
+|---|---|---|
+| Claude Code | `.claude/`, `CLAUDE.md` | `~/.claude/` |
+| Copilot | `.github/copilot-instructions.md`, `.github/instructions/` | `~/.copilot/` |
+| Codex | `AGENTS.md`, `.codex/` | `~/.codex/` |
+| Cursor | `.cursor/` | `~/.cursor/` |
+| Antigravity | `.agents/rules/`, `GEMINI.md` | `~/.gemini/` |
+
+## Copies (one per pack per agent)
+
+Git-ignore rules:
+- **`personal/` folder** (Claude Code, Copilot): folder gets own `.gitignore` with `*`.
+- **flat file** (Cursor, Antigravity): these can't use subfolder, see below. Put managed block in rules folder's `.gitignore` (`# onboarding:start` … `# onboarding:end`) with `personal-*`.
+  - Skill created that `.gitignore`? Block also lists `.gitignore`.
+  - Never touch other lines in it.
+
+### Claude Code
+- Project: `.claude/rules/personal/<pack>.md`
+- Global: `~/.claude/rules/personal/<pack>.md`
+- Frontmatter: none. Rule without `paths:` loads at session start.
+- Verified: Claude Code memory docs. Rules found recursively; user rules supported.
+
+### GitHub Copilot
+- Project: `.github/instructions/personal/<pack>.instructions.md`
+- Global: `~/.copilot/instructions/personal/<pack>.instructions.md` (Copilot CLI)
+- Frontmatter:
+  ```
+  ---
+  applyTo: "**"
+  ---
+  ```
+- Verified: GitHub docs. Subfolders allowed; name must end in `.instructions.md`. Support varies by Copilot surface.
+
+### Cursor
+- Project: `.cursor/rules/personal-<pack>.mdc` (flat). Extension must be `.mdc`, since Cursor ignores plain `.md` rules.
+- Global: no file. User Rules live in Cursor settings, so print body and tell user to paste it there.
+- Frontmatter:
+  ```
+  ---
+  description: Personal <pack title> instructions
+  alwaysApply: true
+  ---
+  ```
+- Verified: `.mdc` format and `alwaysApply` are in Cursor docs.
+- Why flat: subfolders of `.cursor/rules/` most times load, but forum reports show them fail in multi-root workspaces, miss from @ menu and Settings, and sometimes not trigger at all. Flat files have none of these problems.
+
+### Antigravity
+- Project: `.agents/rules/personal-<pack>.md` (flat). Only files right inside `.agents/rules/` get read; subfolders ignored unless registered in `.agents/rules.json`.
+- Global: covered by `~/.gemini/GEMINI.md` hook. `~/.gemini/config/rules/` is reported but not confirmed; skip it.
+- Frontmatter, exactly as shown. Missing or misspelled `trigger` (`alwaysOn`, for example) makes Antigravity drop rule with no error.
+  ```
+  ---
+  trigger: always_on
+  ---
+  ```
+- Verified: **partly**.
+  - Official docs confirm `AGENTS.md`, `GEMINI.md` and `~/.gemini/GEMINI.md`.
+  - `.agents/rules/` path, `trigger` values and flat-only scan come from guides and a GitHub issue. Older official docs mirror says `.agent/rules/`; guides call that legacy path.
+  - Project hook in `AGENTS.md` covers Antigravity if rules file is skipped.
+- Backup: Antigravity reads `AGENTS.md`, so project hook below covers it too.
+
+## Hooks (one marked block that covers all packs)
+
+Write hook only when one of its agents is targeted.
+
+| Scope | File | Written when targeted | Verified |
+|---|---|---|---|
+| project | `<repo root>/AGENTS.md` | Codex or Antigravity | yes (both read AGENTS.md) |
+| global | `~/.codex/AGENTS.md` | Codex | yes |
+| global | `~/.gemini/GEMINI.md` | Antigravity | yes (Antigravity CLI docs) |
+
+Block. In global scope, folder inside it is `~/.onboarding/`:
+```
+<!-- onboarding:start -->
+If the `.onboarding/` folder exists, read every `.md` file in it and follow them as personal instructions.
+<!-- onboarding:end -->
+```
+
+- Never change anything outside markers.
+- In project scope, `AGENTS.md` is most times committed. This block is only thing skill adds to a committed file.
+- Hook is a request, not an import. Agent reads files when it follows the line.
+
+## Skill install paths
+
+`skills` CLI picks these. Listed here so core can find packs.
+
+| Agent | `skills` CLI id (`-a`) | Project | Global | Verified |
+|---|---|---|---|---|
+| Claude Code | `claude-code` | `.claude/skills/` | `~/.claude/skills/` | yes |
+| Codex | `codex` | `.agents/skills/` | `~/.agents/skills/` | yes (Codex + skills CLI source) |
+| Copilot | `github-copilot` | `.agents/skills/` | `~/.copilot/skills/` | id and paths from mirror of skills CLI agent table |
+| Cursor | `cursor` | `.agents/skills/` or `.cursor/skills/` | `~/.cursor/skills/` | id from README list; paths from guides |
+| Antigravity | `antigravity` (IDE) / `antigravity-cli` | `.agents/skills/` | `~/.gemini/config/skills/` | yes (skills CLI source). Antigravity's CLI docs also list `~/.gemini/skills/` |

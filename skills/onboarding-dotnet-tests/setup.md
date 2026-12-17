@@ -31,7 +31,7 @@ Core run these in project scope only (Step 3b in core `SKILL.md`).
 5. Record `status: added`.
 
 ### 3. Don't
-- Don't run `dotnet stryker`. This action only install tool. Mutation runs happen when tests change, scoped to changed files.
+- Don't run `dotnet stryker`. This action only install tool. Mutation runs happen when tests change, scoped to changed lines.
 - Don't add `stryker-config.json`. User or agent add one later if test project need it.
 
 ### 4. StrykerOutput in `.gitignore`

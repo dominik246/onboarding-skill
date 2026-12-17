@@ -1,0 +1,30 @@
+---
+name: personal-dotnet-pr
+description: "Use when reviewing a pull request in a .NET repo, or opening one or writing its body: the dotnet format check, the vulnerable package check, the Slopwatch run, and the Slopwatch section of the PR body."
+---
+# .NET personal instructions: PR reviews and PR bodies
+
+## PR reviews: check formatting
+- On every PR review, check out its branch and run `dotnet format --verify-no-changes` from the repo root (pass the solution file if the root has more than one).
+- If CSharpier is in the repo's tool manifest, skip the whitespace part, which would fight CSharpier. Run `dotnet format style --verify-no-changes` and `dotnet format analyzers --verify-no-changes`, then `dotnet tool restore` and `dotnet csharpier check .`.
+- A non-zero exit means files aren't formatted. Report each file it lists as a review finding. Don't fix the formatting as part of the review.
+
+## PR reviews: check packages
+- When a PR adds or changes a package, run `dotnet package list --vulnerable --include-transitive` on its branch (`dotnet list package --vulnerable --include-transitive` before the .NET 10 SDK). Report any vulnerable package as a finding.
+- Also flag: a new package with a commercial or unknown license, a major-version jump, a version not managed centrally when the repo uses Central Package Management (a `Version` on a `PackageReference`, a `VersionOverride`), and any new `NoWarn`/`NuGetAuditSuppress` for `NU19xx`.
+
+## PR reviews: run Slopwatch
+- When reviewing a PR, check out its branch and run Slopwatch (`dotnet slopwatch`) from the repo root. It catches shortcuts that make a build or test pass: skipped tests, suppressed warnings, empty `catch` blocks, delays in tests, `NoWarn` in project files, Central Package Management bypass, and `dynamic`.
+- Slopwatch is a local tool in the repo's tool manifest. Run `dotnet tool restore` first. If it's missing, add it with `dotnet tool install Slopwatch.Cmd --tool-manifest <manifest>` (see "Local tool manifest" in the .NET instructions).
+- With `.slopwatch/baseline.json` in the repo: run `dotnet slopwatch analyze -d . --fail-on warning`. It reports only issues the baseline doesn't already hold.
+- Without a baseline: run `dotnet slopwatch analyze -d . --no-baseline --output json`, and keep only findings in files the PR changed (`git diff --name-only <base-branch>...HEAD`). Don't create the baseline as part of the review.
+- Exit code 1 means findings, not a broken tool. Report each one as a review finding with its rule ID, file and line. Exit code 2 without `--hook` means bad input, such as a missing or outdated baseline: read the message.
+- Also flag what hides slop from the tool: any change to `.slopwatch/baseline.json` or `.slopwatch/config.json`, and every new `slopwatch-ignore` comment or `[SlopwatchSuppress]` attribute. Each one needs a specific reason that holds up; "flaky" or "false positive" doesn't.
+- When fixing a finding, fix the code. Never add a suppression or run `--update-baseline` to make the check pass.
+
+## PR bodies: Slopwatch
+- The PR body's Coverage section has its own `### Slopwatch` subsection, from a run on the PR head with the same command as "PR reviews: run Slopwatch". Count only new findings: against the baseline, or in changed files without one.
+- It opens with a `slopwatch` badge (see "PR bodies: badges" in the `personal-pr-open` skill): `clean` in `brightgreen`, `<n> warnings` in `yellow`, or `<n> errors · <n> warnings` in `red` when any error.
+- Below it, each finding as Slopwatch prints its header line (`<path>(<line>,<col>): <severity> <ruleId>: <message>`) in a code block, then one line on what happens to it: fixed in which commit, or why it stays. Clean run: the badge alone.
+- List every new `slopwatch-ignore` comment, `[SlopwatchSuppress]` attribute and baseline or config change too, with its reason.
+

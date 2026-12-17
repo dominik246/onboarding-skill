@@ -1,0 +1,58 @@
+---
+name: personal-dotnet-controllers
+description: "Use when adding or changing HTTP endpoints as MVC controllers: ApiController classes and actions, TypedResults, errors, uploads, auth and rate limits on an action. Load the personal-dotnet-aspnetcore skill with it."
+---
+# .NET personal instructions: MVC controllers
+
+## HTTP endpoints: MVC controllers
+- Write every HTTP endpoint as an action on a sealed `[ApiController]` class that derives from `ControllerBase`. Don't add minimal API `Map*` endpoints next to them.
+- Setup: `builder.Services.AddControllers()` and `app.MapControllers()`. Attribute routing only (`[Route("api/orders")]`, `[HttpGet("{id}")]`), no conventional routes.
+- **Thin actions:** an action calls one handler or service and returns its outcome. No EF Core queries, business rules or `try`/`catch` in the controller.
+- **Return `TypedResults` unions** (`Task<Results<Ok<OrderResponse>, ProblemHttpResult>>`). They work in controller actions, give compile-time checks, and give the OpenAPI response types without `[ProducesResponseType]`. Not `IActionResult`, `ActionResult<T>` or `Ok(...)`.
+- Every action takes a `CancellationToken` and passes it on.
+- **Don't return domain entities.** Project to a response record, never `TypedResults.Ok(entity)`.
+
+## MVC controllers with the shared ASP.NET Core rules
+
+These go with the `personal-dotnet-aspnetcore` skill. Where the two differ, follow these.
+
+### Errors
+- Actions return a `TypedResults` union with the problems in it (`Results<Ok<OrderResponse>, ProblemHttpResult>`).
+- Register ProblemDetails, one `IExceptionHandler`, and status code pages, so the framework's own 401/403/404 are ProblemDetails too:
+  ```csharp
+  builder.Services.AddProblemDetails(options => options.CustomizeProblemDetails = context =>
+  {
+      context.ProblemDetails.Extensions["traceId"] = Activity.Current?.Id ?? context.HttpContext.TraceIdentifier;
+      if (context.ProblemDetails is HttpValidationProblemDetails)
+      {
+          context.ProblemDetails.Extensions.TryAdd("code", "validation-failed");
+      }
+  });
+  builder.Services.AddExceptionHandler<UnexpectedErrorHandler>();
+
+  app.UseExceptionHandler();
+  app.UseStatusCodePages();
+  ```
+- `UnexpectedErrorHandler : IExceptionHandler` maps `DbUpdateConcurrencyException` to 409, everything else to 500, logs the 500s, and writes the response through `IProblemDetailsService`.
+- Input shape is checked once: `[ApiController]` answers an invalid model with a 400 ValidationProblemDetails, and `CustomizeProblemDetails` above gives it the code `validation-failed`. Actions and handlers check business rules only.
+- `TypedResults` serialize with the HTTP `JsonOptions` (`builder.Services.ConfigureHttpJsonOptions(...)`), not with `AddControllers().AddJsonOptions(...)`. Set JSON naming and converters in both, or responses and request bodies disagree.
+
+### Upload limits
+- On a controller upload action: `[RequestSizeLimit(20 * 1024 * 1024)]` on the action.
+
+### Rate limits
+- On a controller or action: `[EnableRateLimiting(RateLimitPolicies.Auth)]` (the policy name must be a `const`). An endpoint policy runs on top of the `GlobalLimiter`.
+
+### Scalar
+- Map it next to the OpenAPI document, in Development only:
+  ```csharp
+  builder.Services.AddControllers();
+  builder.Services.AddOpenApi();
+
+  app.MapControllers();
+  if (app.Environment.IsDevelopment())
+  {
+      app.MapOpenApi();
+      app.MapScalarApiReference();
+  }
+  ```

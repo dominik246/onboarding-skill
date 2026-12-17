@@ -1,0 +1,68 @@
+---
+name: personal-tests
+description: "Use when writing, changing or reviewing tests in any stack: what to assert, testing behavior not implementation, and integration tests against real databases, caches and queues with Testcontainers."
+---
+# Shared personal instructions: tests
+
+## Tests: behavior, not implementation
+- Test behavior, not implementation. Tests should survive refactoring. Test what the system does, not how it does it.
+- Assert on what a caller can see: return values, HTTP status and body, rows in the database, messages sent, state read back through the public API.
+- Don't assert on private methods, call order, or which internal class was called. Only check a call when the call is the behavior, such as an email being sent.
+- Mock only edges you don't own and can't run, such as a third-party HTTP API. Don't mock your own classes. Use a fake clock for time.
+- Name each test after the behavior: `CreateOrder_WithNoItems_Returns400`, `"returns 400 when the order has no items"`.
+
+## Integration tests: real infrastructure with Testcontainers
+- Tests that touch a database, cache or message queue run against the real thing in a Docker container with Testcontainers. Don't mock the connection, and don't use in-memory stand-ins (EF Core InMemory, SQLite in place of Postgres). They hide real bugs: SQL, constraints, transactions, migrations.
+- Testcontainers needs Docker, whatever "Tools and downloads" in the shared instructions says.
+- Use the module packages: .NET `Testcontainers.PostgreSql`, `Testcontainers.MsSql`, `Testcontainers.Redis`, ...; Node `@testcontainers/postgresql`, `@testcontainers/redis`, ...
+- Pass the image to the constructor and pin its tag (`postgres:18`, `redis:7`). Never a bare `latest`.
+- Let Testcontainers pick the host port. Never bind a fixed one. Read the connection string from the container.
+- Start a container once per test class, collection or file, not once per test. Always stop or dispose it.
+- Keep tests independent: reset the data between tests (Respawn in .NET, truncate in Node) or use a fresh container. No test may depend on another's data or order.
+- Apply the real migrations at startup, the same ones production runs. No `EnsureCreated` or hand-written schema.
+- Cover what mocks can't: real queries, foreign keys, unique constraints, transaction commit and rollback.
+- CI needs Docker. GitHub's `ubuntu-latest` runners have it.
+
+.NET (TUnit fixture):
+```csharp
+public sealed class PostgresFixture : IAsyncInitializer, IAsyncDisposable
+{
+    public PostgreSqlContainer Db { get; } = new PostgreSqlBuilder("postgres:18").Build();
+
+    public Task InitializeAsync() => Db.StartAsync();
+
+    public ValueTask DisposeAsync() => Db.DisposeAsync();
+}
+
+[ClassDataSource<PostgresFixture>(Shared = SharedType.PerClass)]
+public sealed class OrderRepositoryTests(PostgresFixture fixture)
+{
+    [Test]
+    public async Task GetOrder_ReturnsSavedOrder(CancellationToken ct)
+    {
+        await using var connection = new NpgsqlConnection(fixture.Db.GetConnectionString());
+        // Arrange, act, assert against the real database
+    }
+}
+```
+
+TypeScript (Vitest or Jest):
+```ts
+import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
+import { Client } from "pg";
+
+let db: StartedPostgreSqlContainer;
+
+beforeAll(async () => {
+  db = await new PostgreSqlContainer("postgres:18").start();
+});
+
+afterAll(async () => {
+  await db.stop();
+});
+
+it("returns the saved order", async () => {
+  const client = new Client({ connectionString: db.getConnectionUri() });
+  // Arrange, act, assert against the real database
+});
+```

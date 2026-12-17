@@ -1,32 +1,8 @@
+<!-- Stub: short rules that always load. Longer rules live in ondemand/ as a personal skill. -->
 # .NET personal instructions: hosting
 
-## App host: Aspire or plain ASP.NET Core
-- An existing project keeps what it has. Don't add or remove Aspire on your own; suggest it and ask.
-<!-- if app_host = aspire -->
-- **New projects start as an Aspire solution:** `aspire new` (pick the template; the API-only route is an AppHost + ServiceDefaults + your API), or `aspire init` from the solution root to add an AppHost to an existing solution when the user agrees.
-- **The AppHost is for running and describing the app, never deployed itself.** It starts the API, the database, the cache and the broker together (`aspire run`) and wires them up. Deploy with `aspire publish` (compose or Kubernetes manifests) or `aspire deploy`, or with SDK container images (see "Container images for the app" in the Docker instructions).
-- Infrastructure goes in the AppHost: `AddPostgres(...).AddDatabase(...)`, `AddRedis(...)`, then `.WithReference(db)` and `.WaitFor(db)` on the project. The migration service runs first: `.WaitForCompletion(migrations)` on the API.
-- **App code doesn't depend on Aspire to run.** `WithReference` hands over plain configuration (`ConnectionStrings__orders`); the API reads it through the options pattern and `GetConnectionString(...)`, so it runs the same with environment variables in production. Only `ServiceDefaults` knows about Aspire.
-- `ServiceDefaults` holds the shared setup (OpenTelemetry, health checks, service discovery, HTTP client defaults); every service calls `builder.AddServiceDefaults()`. Its `MapDefaultEndpoints()` maps health endpoints in Development only, so keep the production `/health/live` and `/health/ready` endpoints from "Logging" in the Microsoft.Extensions instructions. HTTP retries stay in Refit (see "Outgoing HTTP calls: Refit" in the Refit instructions): the template's `ConfigureHttpClientDefaults` adds `AddStandardResilienceHandler()` to every `HttpClient`, Refit ones included. Remove that line, keep `AddServiceDiscovery()`.
-- Pin the Aspire packages and the AppHost SDK to one version, updated together.
-- **End-to-end tests** start the whole app from the AppHost with `Aspire.Hosting.Testing`: `await DistributedApplicationTestingBuilder.CreateAsync<Projects.MyApp_AppHost>()`, build and start it, wait until the resource is healthy, then call it through `app.CreateHttpClient("api")`. Never hard-code URLs or ports. Share one started app per test class or session (TUnit `ClassDataSource`). Focused database tests keep using Testcontainers.
-<!-- end if -->
-<!-- if app_host = aspnetcore -->
-- **New projects start as a plain ASP.NET Core project** (`dotnet new web`, plus the endpoint style from the endpoint rules). Local dependencies (database, cache, broker, the Aspire dashboard for telemetry) come from the dev compose file.
-- Configuration and connection strings come through the options pattern and environment variables, exactly as in production.
-<!-- end if -->
+## Hosting rules that always apply
+- An existing project keeps its app host. Never add or remove Aspire on your own: suggest it and ask.
 
-## Observability: OpenTelemetry
-- Traces, metrics and logs go out through OpenTelemetry, set up once with `AddOpenTelemetry()` and exported over OTLP with `UseOtlpExporter()`. Don't mix `UseOtlpExporter()` with per-signal `AddOtlpExporter()`.
-<!-- if app_host = aspire -->
-- In an Aspire solution, the `ServiceDefaults` project does this setup; every service calls `builder.AddServiceDefaults()`. Add your own sources and meters there, not per service. Locally, the Aspire dashboard shows the traces, metrics and logs.
-<!-- end if -->
-<!-- if app_host = aspnetcore -->
-- Locally, run the Aspire dashboard on its own as a container (listed in the dev compose file) and point `OTEL_EXPORTER_OTLP_ENDPOINT` at it.
-<!-- end if -->
-- Endpoint, service name and sampling come from the `OTEL_*` environment variables (`OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME`, `OTEL_TRACES_SAMPLER`), not code. In production, sample traces (for example `parentbased_traceidratio` at 10%) and export to a collector, not straight to a vendor.
-- **Your own spans:** one static `ActivitySource` per area, registered with `.AddSource("MyApp.Orders")` (an unregistered source records nothing). `StartActivity()` returns `null` when nobody listens, so use `activity?.SetTag(...)`.
-- **Your own metrics:** create meters through `IMeterFactory` in a singleton metrics class, never `new Meter(...)` per request. Register with `.AddMeter(...)`.
-- **Tags:** metric tags stay low-cardinality (status, route template, tenant tier), never user IDs, order IDs or raw URLs. High-cardinality detail goes on span tags or logs. No personal data or secrets in any tag.
-- Keep health-check and metrics-scrape requests out of traces.
-- Logs stay `ILogger` with `[LoggerMessage]` (see "Logging" in the Microsoft.Extensions instructions); OpenTelemetry only exports them, with the trace ID attached.
+## On-demand skills
+- Load the `personal-dotnet-hosting` skill before you create a service, run `dotnet new` for one, change startup wiring or Aspire, or set up OpenTelemetry.

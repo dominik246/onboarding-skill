@@ -5,7 +5,7 @@ description: ".NET base onboarding pack. Write user's personal .NET rules for SD
 
 # Onboarding pack: .NET
 
-Pack hold template (`template.md.tmpl`) and project setup actions (`setup.md`: offer `.editorconfig` and `.gitattributes` if missing, offer `global.json` and Central Package Management, add Roslynator analyzer packages, install CSharpier and Slopwatch as local tools, add Slopwatch hook for Claude Code, Codex, Copilot and Cursor, offer Slopwatch CI job and CI quality gate, and list .NET health checks for re-runs). It ask no questions. Core `onboarding` skill run the flow.
+Pack hold template (`template.md.tmpl`, `ondemand/`) and project setup actions (`setup.md`: offer `.editorconfig` and `.gitattributes` if missing, offer `global.json` and Central Package Management, add Roslynator analyzer packages, install CSharpier and Slopwatch as local tools, add Slopwatch hook for Claude Code, Codex, Copilot and Cursor, offer Slopwatch CI job and CI quality gate, and list .NET health checks for re-runs). It ask no questions. Core `onboarding` skill run the flow.
 
 Other .NET rules live in own packs, each built on this one: `onboarding-dotnet-csharp`, `-extensions`, `-refit`, `-efcore`, `-messaging`, `-aspnetcore`, one endpoint pack (`-fastendpoints`, `-minimalapi` or `-controllers`), `-hosting`, `-docker` and `-tests`.
 

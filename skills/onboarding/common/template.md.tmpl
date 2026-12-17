@@ -1,4 +1,4 @@
-<!-- Shared rules that apply whatever the stack. Every onboarding run writes them. This becomes .onboarding/common.md and every agent copy of it. -->
+<!-- Shared rules that apply whatever the stack. Every onboarding run writes them. This stub always loads: keep it short. It becomes .onboarding/common.md and every agent copy of it. Longer rules live in ondemand/. -->
 # Shared personal instructions
 
 ## Git commits and pull requests
@@ -14,166 +14,6 @@
 <!-- if agent_credit = yes -->
 - Credit the agent in commit messages and PR bodies: keep its usual `Co-Authored-By:` trailer and its "Generated with <tool>" line.
 <!-- end if -->
-
-## Opening a PR: self-review first
-- Before you create a PR (`gh pr create`, `az repos pr create`, `glab mr create`, or your tool's own step), review your own branch. Skip this when you only edit the body of a PR that already exists.
-- **Review it like someone else's PR.** Follow "PR reviews" and use the branch diff against the target branch (`git diff <target>...HEAD`) as the PR. Skip what needs an open PR or another author: existing threads, later rounds, the hidden marker, drafting the review in chat, and asking before PR actions.
-- **The read-only rule doesn't apply.** It's your own branch. Fix every Major. Fix each Minor or list it as left open. Fix or drop Nits.
-- **Run each check once, in this order:**
-  1. Tests with coverage on the base branch, in a separate worktree. This one run gives the review its comparison and the body its base numbers and `new tests`. It stays valid while the target branch doesn't move.
-  2. Build, tests with coverage and the stack's extra checks (such as Slopwatch) on the branch. The review reads these results.
-  3. While you fix findings, run only the tests that cover each fix.
-  4. Right before you create the PR, one final run of build and tests with coverage on the head. It feeds the "Tests" and "Coverage" sections and their badges, and it is the fresh evidence that tests pass. Rerun a slow extra check (mutation testing, for example) only when the code or tests it covers changed since its last run. Otherwise keep its result and its SHA. Nothing changed since run 2? Then run 2 is run 4.
-- Never start another full suite because another step or skill asks for one. Point it at the run above.
-- Open the PR only when no Major is left. Put the self-review in the body: the verdict, your blast radius level, and each Minor left open with the reason. It goes in the template's reviewer-notes section, or in a **Self-review** section after the template's last one.
-<!-- if pr_assign_self = yes -->
-- **Assign the PR to the user.** Every PR you open gets the user's own account as assignee: `gh pr create --assignee @me`, `glab mr create --assignee <user>` (the signed-in user's name from `glab auth status`), or your tool's own assignee field. Opened one without it? Add it right away: `gh pr edit <n> --add-assignee @me` or `glab mr update <n> --assignee <user>`. Azure DevOps PRs have no assignee: skip this there.
-<!-- end if -->
-- **Before you send the body,** check it for unfilled template placeholders, `<!--` hints and agent credit lines (see "Git commits and pull requests"). Check the diff for secrets and connection strings. If it has any, don't open the PR. Tell the user and remove them from the branch first.
-- **Superpowers installed?** Its skills do these steps. They don't run on top of them. Not installed: skip this point. The names below are as Claude Code shows them; other agents drop the `superpowers:` prefix.
-  - `superpowers:requesting-code-review` is the review step. Brief its reviewer with the "PR reviews" rules, the base SHA and the results of runs 1 and 2. Tell it not to build or run tests again. Don't do a second review of your own.
-  - `superpowers:finishing-a-development-branch`: start it only after the review and fixes are done. Its first step, the full test suite, is run 4. Use that output for the body. Then pick its PR option.
-  - `superpowers:verification-before-completion`: run 4 is its evidence. Quote that output before you create the PR.
-
-## PR bodies: repo template
-- Before writing a PR body, look for the repo's PR template: `.github/pull_request_template.md`, `docs/pull_request_template.md`, `pull_request_template.md` at the root (any case), a `.github/PULL_REQUEST_TEMPLATE/` folder, `.azuredevops/pull_request_template.md`, or `.gitlab/merge_request_templates/`. Several templates: pick the one for this kind of PR, or ask the user when it isn't clear.
-- **No template:** use the sections below as they are.
-- **Template found: it wins on structure.** Keep every heading, its order and its checkboxes. Never rename, reorder or remove a template heading, except one the template itself says to remove when not needed. Fill each `<!-- -->` hint, then delete the hint.
-- Put each section the rules below ask for inside the template section that covers the same thing, not next to it:
-  - Blast radius: the section about impact, risk or affected areas, at its top.
-  - Tests, Coverage and the stack's extra metrics (badges, subsections, SHA line): the testing section. Tick its build and test checkboxes only when that run passed.
-  - How to try it: the testing section's manual or UI verification item, or the section for reviewer notes when there is none.
-  - Self-review (see "Opening a PR: self-review first"): the section for reviewer notes.
-- A rule section with no matching template section goes after the template's last section, never between its sections.
-- Every other rule (badges, SHA line, keeping numbers current, attribution) still applies wherever its section ends up.
-
-## PR bodies: blast radius
-- Every PR body has a **Blast radius** section. Score each changed area by what breaks if it is wrong, not by line count. A one-line middleware change outranks a 300-line rename.
-
-  | Blast radius | Examples |
-  |---|---|
-  | Critical | Middleware, auth, DB migrations, shared kernel, CI/CD |
-  | High | Public API changes, message consumers, ORM/DB configuration, new module |
-  | Medium | New feature following existing patterns, bug fix, new endpoint |
-  | Low | Docs, formatting, renames, logging statements |
-
-- Write the level for the PR (the highest area wins), then one line per area that scores Medium or higher: what changed, why it got that level, and what depends on it. Don't paste the whole table into the body.
-
-## PR bodies: test results and coverage
-- Every PR body has a **Tests** section with numbers from a real run on the PR's head commit, never estimates:
-  - a row of badges at the top (see "PR bodies: badges"): `tests` (passed, failed, skipped) and `new tests` (how many tests the PR adds compared with the base branch, counted from the two runs, not from diff lines);
-  - every failing or skipped test by name, with the reason for a skip.
-- Every PR body has a **Coverage** section from the same run:
-  - a row of badges at the top: `line` and `branch` coverage for the whole suite as base → PR, and `changed files` line coverage;
-  - below them, the changed lines left uncovered (file and lines);
-  - any other per-PR metric the stack's rules add (for example risk hotspots / CRAP scores), each in its own subsection with its own badge.
-- Badges replace the numbers; don't repeat them in a table or sentence below.
-- If tests or coverage couldn't be run, say so and why. Don't leave a section out.
-- Under both sections, one line: the commit they were measured on (short SHA).
-- **Keep them current.** After each new commit pushed to a PR's branch, and once the relevant tests have run on it, update the Tests and Coverage sections (and the stack's extra metrics) in the PR body (`gh pr edit --body-file`), and re-check the blast radius against the new diff. Change only those sections and the SHA line; leave the rest of the body as it is. If the tests didn't run for a commit, keep the old numbers and say which commit they're from.
-
-## PR bodies: badges
-- Static shields.io badges: `![<alt>](https://img.shields.io/badge/<label>-<message>-<color>)`. Badges in one section sit on one line, separated by spaces.
-- Escape in label and message: `-` → `--`, `_` → `__`, space → `%20`, `%` → `%25`, `→` → `%E2%86%92`, `·` → `%C2%B7`, `+` → `%2B`, `(` → `%28`, `)` → `%29`. Never put `/` in badge text: it splits the URL path.
-- Alt text holds the same label and numbers as the badge, so screen readers, search and plain-text views still get them.
-- Colors:
-  - `tests`: `brightgreen` when none failed or skipped, `yellow` when any skipped, `red` when any failed.
-  - `new tests`: always `blue`.
-  - `line`, `branch`: `brightgreen` when PR ≥ base, `red` when it dropped.
-  - `changed files`: `brightgreen` at 80% or more, `yellow` from 60%, `red` below.
-- Only numbers and names of metrics go in a badge URL: never code, file paths, ticket text or anything secret. The URL goes to img.shields.io.
-
-## PR bodies: how to try it
-- Every PR body has a **How to try it** section: one line on what changed for the user, then numbered steps a reviewer follows in the running app to see it. Click paths, screens, sample data, and what they should see before and after.
-- Write steps as a user of the app, not as a developer. No launch, build, migration or `docker compose` commands; the repo's README covers those.
-- No UI? Use the surface users touch: an HTTP request and its response for an API, a command and its output for a CLI, a call and its result for a library.
-- Nothing a user can see (refactor, build or test-only change): say so in one line and point to the tests that cover it. Don't leave the section out.
-
-## PR reviews
-- A review is read-only. Never fix code, push, or act on the PR unless the user asks.
-- Before reviewing, read the linked ticket and check the PR against its acceptance criteria. Read the existing review threads and don't repeat what has already been said.
-- Run the tests on the PR branch and on the base branch (in a separate worktree) and compare: new failures, fixed tests, count changes. Check the build adds no new warnings in changed files.
-- **Check the numbers are true.** Collect coverage on the PR and base branch runs above and compare with the body's Tests and Coverage sections: test counts (run, passed, new), coverage, and the commit they claim. Numbers that don't match within rounding, or that were measured on an older commit than the PR head without saying so, are a finding. Also flag anything that inflates coverage: new exclusions (`[ExcludeFromCodeCoverage]`, `/* istanbul ignore */`, `/* v8 ignore */`, exclude lists in coverage config), lowered thresholds, and tests that run code without asserting on it.
-- **Re-verify the blast radius.** Score it yourself from the diff with the table under "PR bodies: blast radius"; don't trust the body. For every changed public API, find its callers and check they handle the new return types and error cases. A level that doesn't match the body is a finding.
-- The blast radius sets the depth: Critical means every code path, High means consumers and behavior, Medium means a normal pass, Low means a glance plus build and tests.
-- **Manual review**, highest risk first. Tools own style; review what they can't catch:
-
-  | Priority | Area | Check |
-  |---|---|---|
-  | 1 | Data access | N+1 queries (missing eager load or projection), raw SQL built from user input, cancellation not passed down |
-  | 2 | Security | Every endpoint states its auth explicitly, input validated, no secrets in code, no PII in logs |
-  | 3 | Concurrency | Cancellation passed end to end, no blocking on async code, shared state is thread-safe |
-  | 4 | Integration | Retry and timeout on external calls, idempotent message consumers, no swallowed exceptions |
-  | 5 | Correctness | Business logic, edge cases (empty, null, concurrent), entities mapped to DTOs at the boundary |
-  | 6 | Tests | Behavior tested, not implementation; happy path and the main error case covered |
-  | — | Style and naming | Only after the above; formatters and analyzers own this |
-
-- Verify each finding before reporting it. Drop speculation.
-- **Short and plain.** Each finding says what is wrong and why, in a line or two. Don't over-explain, don't suggest fixes or alternatives, don't praise. Only point out issues.
-- **Inline first.** Put every finding that maps to a diff line on that line as an inline comment. Only what can't anchor to a line (a missing file or test, something across the PR) goes in the summary, briefly. No long list of findings in the summary.
-- **One review, not loose comments.** Post the summary and all inline comments together as a single review submission (on GitHub: one `POST /repos/{owner}/{repo}/pulls/{number}/reviews` with `body`, `event` and `comments[]`). Never post a comment per finding, and never post inline comments without the summary.
-- **Summary:** use this structure, in this order. Leave out a section with nothing in it.
-
-  ```markdown
-  ## <ticket ID> review: <Approve | Request changes | Comment>
-  Reviewed at `<sha>`. <N> new comments: <n> Major, <n> Minor, <n> Comment, <n> Nit.
-
-  ### Before approval
-  Blocking:
-  - [ ] <issue>, breaks <AC x.y> (<reviewer>, <link>)
-  - [ ] <issue> (my <label>, <link>)
-
-  Non-blocking:
-  - [ ] <issue> (<link>)
-
-  PR body, <blocking | please fix>:
-  - [ ] Add <missing sections, e.g. Blast radius, Tests and Coverage badges, commit SHA, "How to try it">
-  - [ ] <claim in the body that needs evidence, e.g. compare listed test failures with the base branch>
-  - [ ] <agreement made outside the ticket, e.g. AC changes, recorded on the ticket so QA can check them>
-
-  I agree with <other reviewer>'s open points and haven't repeated them. The other comments are new.
-
-  ### Blast radius: <Low | Medium | High | Critical>
-  <"The PR body doesn't state one." or "The body says <level>."> My reasons:
-  - <data change, e.g. a migration that deletes or rewrites existing rows>
-  - <new or changed workflow states or transitions>
-  - <permission or access change on existing routes>
-  - <new behavior that changes the status of existing records>
-
-  <details><summary>What the PR does</summary>
-
-  Everything sits behind `<feature flag>`.
-  - <feature 1>
-  - <feature 2>
-  </details>
-  ```
-
-  - The verdict goes in the title, never at the bottom.
-  - **Before approval** is the one list of what must change, other reviewers' open points included. Each item links to its thread and names the acceptance criterion it breaks. Mark every item blocking or not. Items here are links and one-line names, not the findings themselves: the finding stays in its inline comment.
-  - Say what any abbreviation or ticket-specific term means the first time it appears.
-  - **What the PR does** stays collapsed and last: the author already knows it.
-- **Labels:** start every inline comment with one of **Major**, **Minor**, **Nit** or **Comment**.
-  - Major: wrong behavior, data loss, security hole, broken contract. Must change before merge.
-  - Minor: real issue with limited impact.
-  - Nit: small polish.
-  - Comment: a question or note, not a defect.
-- **Verdict:**
-  - Any Major: request changes.
-  - Minor and no Major: your call, request changes or not.
-  - Only Nit and Comment: approve or comment, never request changes.
-- Draft the review in chat first. Ask before any PR action: posting the review or comments, approving, requesting changes, labels, pushes, merges.
-
-## PR reviews: later rounds
-- Before reviewing, check whether the user already reviewed this PR. If so, this is a later round.
-- Read every earlier review thread, including resolved and outdated ones, and the author's replies. Note which commit addressed each one.
-- **Settled:** a suggestion the author applied or agreed to, and a point the author declined with a reason nobody answered. Code written to satisfy a settled suggestion is not a new finding. Don't reopen it, reverse it, or suggest another way to do it.
-- **Scope:** review only what changed since the last reviewed commit (`git range-diff` after a rebase), plus threads still open. Code reviewed in an earlier round isn't reviewed again.
-- **Contradicting an earlier round needs the user.** If you still think a settled point is wrong, don't put it in the review. Stop and ask the user first, with the question tool if your agent has one. Show:
-  - the earlier comment (link) and the code the author wrote for it;
-  - what you now think is wrong and why;
-  - the choices: **Drop it** (default), **Raise it as a correction of my earlier comment**, or **Ask the author in a Comment**.
-  Do what the user picks. Never post a contradiction the user didn't approve, and never present one as a new finding. A raised correction links the earlier comment and says it changes earlier advice.
-- **Memory:** end every review summary with a hidden marker: `<!-- review: round=<n> sha=<head short SHA> -->`. The next round reads the last marker to find its base commit.
 
 ## Session titles
 - When the session, chat or thread still has a placeholder name (a default like "New chat", or a model name such as "Advisor <ai-model-name>"), rename it to fit the work once that is clear, if your tool lets you rename it. A PR review of Jira ticket PC1-123 becomes "PR Review PC1-123".
@@ -194,13 +34,6 @@
 - Bug fix: first write a test that reproduces the bug and fails, then fix it.
 - Skip TDD only for config changes, scaffolding with no logic, and docs.
 
-## Tests: behavior, not implementation
-- Test behavior, not implementation. Tests should survive refactoring. Test what the system does, not how it does it.
-- Assert on what a caller can see: return values, HTTP status and body, rows in the database, messages sent, state read back through the public API.
-- Don't assert on private methods, call order, or which internal class was called. Only check a call when the call is the behavior, such as an email being sent.
-- Mock only edges you don't own and can't run, such as a third-party HTTP API. Don't mock your own classes. Use a fake clock for time.
-- Name each test after the behavior: `CreateOrder_WithNoItems_Returns400`, `"returns 400 when the order has no items"`.
-
 ## Tests: always collect coverage
 - Every test run collects coverage. Cobertura or lcov output, written outside git (`TestResults/`, `coverage/` in `.gitignore`).
   - .NET with VSTest: `dotnet test --collect:"XPlat Code Coverage"` (the test project references `coverlet.collector`).
@@ -209,61 +42,11 @@
 - Report line and branch coverage, overall and for the files you changed.
 - Coverage shows what no test touches; it isn't the goal. Never write a test only to raise the number, and never exclude code from coverage to raise it.
 
-## Integration tests: real infrastructure with Testcontainers
-- Tests that touch a database, cache or message queue run against the real thing in a Docker container with Testcontainers. Don't mock the connection, and don't use in-memory stand-ins (EF Core InMemory, SQLite in place of Postgres). They hide real bugs: SQL, constraints, transactions, migrations.
-- Testcontainers needs Docker, whatever the tool runtime choice above says.
-- Use the module packages: .NET `Testcontainers.PostgreSql`, `Testcontainers.MsSql`, `Testcontainers.Redis`, ...; Node `@testcontainers/postgresql`, `@testcontainers/redis`, ...
-- Pass the image to the constructor and pin its tag (`postgres:18`, `redis:7`). Never a bare `latest`.
-- Let Testcontainers pick the host port. Never bind a fixed one. Read the connection string from the container.
-- Start a container once per test class, collection or file, not once per test. Always stop or dispose it.
-- Keep tests independent: reset the data between tests (Respawn in .NET, truncate in Node) or use a fresh container. No test may depend on another's data or order.
-- Apply the real migrations at startup, the same ones production runs. No `EnsureCreated` or hand-written schema.
-- Cover what mocks can't: real queries, foreign keys, unique constraints, transaction commit and rollback.
-- CI needs Docker. GitHub's `ubuntu-latest` runners have it.
-
-.NET (TUnit fixture):
-```csharp
-public sealed class PostgresFixture : IAsyncInitializer, IAsyncDisposable
-{
-    public PostgreSqlContainer Db { get; } = new PostgreSqlBuilder("postgres:18").Build();
-
-    public Task InitializeAsync() => Db.StartAsync();
-
-    public ValueTask DisposeAsync() => Db.DisposeAsync();
-}
-
-[ClassDataSource<PostgresFixture>(Shared = SharedType.PerClass)]
-public sealed class OrderRepositoryTests(PostgresFixture fixture)
-{
-    [Test]
-    public async Task GetOrder_ReturnsSavedOrder(CancellationToken ct)
-    {
-        await using var connection = new NpgsqlConnection(fixture.Db.GetConnectionString());
-        // Arrange, act, assert against the real database
-    }
-}
-```
-
-TypeScript (Vitest or Jest):
-```ts
-import { PostgreSqlContainer, type StartedPostgreSqlContainer } from "@testcontainers/postgresql";
-import { Client } from "pg";
-
-let db: StartedPostgreSqlContainer;
-
-beforeAll(async () => {
-  db = await new PostgreSqlContainer("postgres:18").start();
-});
-
-afterAll(async () => {
-  await db.stop();
-});
-
-it("returns the saved order", async () => {
-  const client = new Client({ connectionString: db.getConnectionUri() });
-  // Arrange, act, assert against the real database
-});
-```
+## Tests and PRs: rules that always apply
+- Test behavior, not implementation: assert on what a caller can see.
+- Tests that touch a database, cache or message queue run against the real thing in a Docker container with Testcontainers. Never mock the connection or use an in-memory stand-in.
+- A PR review is read-only. Never fix code, push, or act on the PR unless the user asks.
+- Before you create a PR, review your own branch and fix every Major first. Secrets or connection strings in the diff: don't open the PR. Tell the user and remove them from the branch first.
 
 <!-- if tool_runtime = docker -->
 ## Tools and downloads: Docker images first
@@ -289,3 +72,9 @@ it("returns the saved order", async () => {
 - Don't run tools in Docker containers unless the project already does so for that tool.
 - Ask before installing anything system-wide.
 <!-- end if -->
+
+## On-demand skills
+- Load the `personal-pr-open` skill before you create a PR (`gh pr create`, `az repos pr create`, `glab mr create`) or write or edit a PR body.
+- Load the `personal-pr-review` skill before you review a PR, and when you self-review your own branch before opening one.
+- Load the `personal-tests` skill before you write, change or review tests.
+- Can't load a `personal-*` skill named in these instructions? Read its rules from `.onboarding/skills/<skill name>.md` instead (under your home folder when set up globally).

@@ -1,0 +1,91 @@
+---
+name: personal-pr-review
+description: "Use when reviewing a pull request, later review rounds included, and when you self-review your own branch before opening a PR: what to check, severity levels, inline comments, and posting one review."
+---
+# Shared personal instructions: PR reviews
+
+## PR reviews
+- A review is read-only. Never fix code, push, or act on the PR unless the user asks.
+- Before reviewing, read the linked ticket and check the PR against its acceptance criteria. Read the existing review threads and don't repeat what has already been said.
+- Run the tests on the PR branch and on the base branch (in a separate worktree) and compare: new failures, fixed tests, count changes. Check the build adds no new warnings in changed files.
+- **Check the numbers are true.** Collect coverage on the PR and base branch runs above and compare with the body's Tests and Coverage sections: test counts (run, passed, new), coverage, and the commit they claim. Numbers that don't match within rounding, or that were measured on an older commit than the PR head without saying so, are a finding. Also flag anything that inflates coverage: new exclusions (`[ExcludeFromCodeCoverage]`, `/* istanbul ignore */`, `/* v8 ignore */`, exclude lists in coverage config), lowered thresholds, and tests that run code without asserting on it.
+- **Re-verify the blast radius.** Score it yourself from the diff with the table under "PR bodies: blast radius" in the `personal-pr-open` skill; don't trust the body. For every changed public API, find its callers and check they handle the new return types and error cases. A level that doesn't match the body is a finding.
+- The blast radius sets the depth: Critical means every code path, High means consumers and behavior, Medium means a normal pass, Low means a glance plus build and tests.
+- **Manual review**, highest risk first. Tools own style; review what they can't catch:
+
+  | Priority | Area | Check |
+  |---|---|---|
+  | 1 | Data access | N+1 queries (missing eager load or projection), raw SQL built from user input, cancellation not passed down |
+  | 2 | Security | Every endpoint states its auth explicitly, input validated, no secrets in code, no PII in logs |
+  | 3 | Concurrency | Cancellation passed end to end, no blocking on async code, shared state is thread-safe |
+  | 4 | Integration | Retry and timeout on external calls, idempotent message consumers, no swallowed exceptions |
+  | 5 | Correctness | Business logic, edge cases (empty, null, concurrent), entities mapped to DTOs at the boundary |
+  | 6 | Tests | Behavior tested, not implementation; happy path and the main error case covered |
+  | — | Style and naming | Only after the above; formatters and analyzers own this |
+
+- Verify each finding before reporting it. Drop speculation.
+- **Short and plain.** Each finding says what is wrong and why, in a line or two. Don't over-explain, don't suggest fixes or alternatives, don't praise. Only point out issues.
+- **Inline first.** Put every finding that maps to a diff line on that line as an inline comment. Only what can't anchor to a line (a missing file or test, something across the PR) goes in the summary, briefly. No long list of findings in the summary.
+- **One review, not loose comments.** Post the summary and all inline comments together as a single review submission (on GitHub: one `POST /repos/{owner}/{repo}/pulls/{number}/reviews` with `body`, `event` and `comments[]`). Never post a comment per finding, and never post inline comments without the summary.
+- **Summary:** use this structure, in this order. Leave out a section with nothing in it.
+
+  ```markdown
+  ## <ticket ID> review: <Approve | Request changes | Comment>
+  Reviewed at `<sha>`. <N> new comments: <n> Major, <n> Minor, <n> Comment, <n> Nit.
+
+  ### Before approval
+  Blocking:
+  - [ ] <issue>, breaks <AC x.y> (<reviewer>, <link>)
+  - [ ] <issue> (my <label>, <link>)
+
+  Non-blocking:
+  - [ ] <issue> (<link>)
+
+  PR body, <blocking | please fix>:
+  - [ ] Add <missing sections, e.g. Blast radius, Tests and Coverage badges, commit SHA, "How to try it">
+  - [ ] <claim in the body that needs evidence, e.g. compare listed test failures with the base branch>
+  - [ ] <agreement made outside the ticket, e.g. AC changes, recorded on the ticket so QA can check them>
+
+  I agree with <other reviewer>'s open points and haven't repeated them. The other comments are new.
+
+  ### Blast radius: <Low | Medium | High | Critical>
+  <"The PR body doesn't state one." or "The body says <level>."> My reasons:
+  - <data change, e.g. a migration that deletes or rewrites existing rows>
+  - <new or changed workflow states or transitions>
+  - <permission or access change on existing routes>
+  - <new behavior that changes the status of existing records>
+
+  <details><summary>What the PR does</summary>
+
+  Everything sits behind `<feature flag>`.
+  - <feature 1>
+  - <feature 2>
+  </details>
+  ```
+
+  - The verdict goes in the title, never at the bottom.
+  - **Before approval** is the one list of what must change, other reviewers' open points included. Each item links to its thread and names the acceptance criterion it breaks. Mark every item blocking or not. Items here are links and one-line names, not the findings themselves: the finding stays in its inline comment.
+  - Say what any abbreviation or ticket-specific term means the first time it appears.
+  - **What the PR does** stays collapsed and last: the author already knows it.
+- **Labels:** start every inline comment with one of **Major**, **Minor**, **Nit** or **Comment**.
+  - Major: wrong behavior, data loss, security hole, broken contract. Must change before merge.
+  - Minor: real issue with limited impact.
+  - Nit: small polish.
+  - Comment: a question or note, not a defect.
+- **Verdict:**
+  - Any Major: request changes.
+  - Minor and no Major: your call, request changes or not.
+  - Only Nit and Comment: approve or comment, never request changes.
+- Draft the review in chat first. Ask before any PR action: posting the review or comments, approving, requesting changes, labels, pushes, merges.
+
+## PR reviews: later rounds
+- Before reviewing, check whether the user already reviewed this PR. If so, this is a later round.
+- Read every earlier review thread, including resolved and outdated ones, and the author's replies. Note which commit addressed each one.
+- **Settled:** a suggestion the author applied or agreed to, and a point the author declined with a reason nobody answered. Code written to satisfy a settled suggestion is not a new finding. Don't reopen it, reverse it, or suggest another way to do it.
+- **Scope:** review only what changed since the last reviewed commit (`git range-diff` after a rebase), plus threads still open. Code reviewed in an earlier round isn't reviewed again.
+- **Contradicting an earlier round needs the user.** If you still think a settled point is wrong, don't put it in the review. Stop and ask the user first, with the question tool if your agent has one. Show:
+  - the earlier comment (link) and the code the author wrote for it;
+  - what you now think is wrong and why;
+  - the choices: **Drop it** (default), **Raise it as a correction of my earlier comment**, or **Ask the author in a Comment**.
+  Do what the user picks. Never post a contradiction the user didn't approve, and never present one as a new finding. A raised correction links the earlier comment and says it changes earlier advice.
+- **Memory:** end every review summary with a hidden marker: `<!-- review: round=<n> sha=<head short SHA> -->`. The next round reads the last marker to find its base commit.

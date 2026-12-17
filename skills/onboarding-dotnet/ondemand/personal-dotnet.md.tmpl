@@ -1,0 +1,33 @@
+---
+name: personal-dotnet
+description: "Use when changing .NET solution or build setup: .sln or .slnx solution files, Directory.Build.props, CI workflows and the quality gate, or Slopwatch suppressions and baselines."
+---
+# .NET personal instructions: solution, CI and Slopwatch
+
+## Solution files: .slnx, not .sln
+- Use the XML `.slnx` solution format. It has no GUIDs, diffs and merges cleanly, and can be edited by hand. It needs .NET SDK 9.0.200+ and Visual Studio 17.13+.
+- New solution: `dotnet new sln -n <Name>` (`.slnx` is the default from .NET 10; on .NET 9 add `--format slnx`).
+- **Repo still has a `.sln`:** suggest migrating to the user; don't do it unasked. Once they agree:
+  1. Run `dotnet sln <Name>.sln migrate` from the solution folder. It writes `<Name>.slnx` next to it.
+  2. Build with the new file, then delete the old `.sln`. Never keep both: commands that look for a solution file find two and fail.
+  3. Update every reference to the old file name: CI workflows, Dockerfiles, scripts, `dotnet format` and `dotnet test` commands, docs.
+
+## CI quality gate
+- Every PR runs, and must pass before merge: restore with NuGet audit, build with warnings as errors, the formatting check (same commands as "PR reviews: check formatting" in the `personal-dotnet-pr` skill), and the tests with coverage. The Slopwatch job joins them when the repo has it.
+- The gate runs the same commands an agent runs locally. Never add `continue-on-error`, skip a step, or lower a threshold to get a PR green; fix the cause.
+- Pin the SDK through `global.json` (`actions/setup-dotnet` reads it), so CI and local builds use the same SDK.
+
+## Slopwatch suppressions
+- A suppression is not a fix. Add one only when the pattern is truly needed: platform-specific code, interop, generated code, or a test that must use real timing. Ask the user before adding one.
+- Whole paths (generated code): add an entry to `.slopwatch/config.json` with `ruleId`, `pattern` and a `justification`. To leave a path out of analysis entirely, pass `--exclude "<glob>,<glob>"` instead.
+- One spot in C#: `// slopwatch-ignore: SW004 <reason>` covers its own line and the next. For a range, use `// slopwatch-ignore-start: SW002 <reason>` and `// slopwatch-ignore-end`. For a whole method, use `[SlopwatchSuppress("SW021", "<reason>", "<category>")]`.
+- In `.csproj`, `.props` and `.targets`: `<!-- slopwatch-ignore: SW005 <reason> -->` on the line directly above the element.
+- Rules that make a suppression silently do nothing:
+  - The reason must be at least 20 characters. Generic reasons like "false positive" are rejected.
+  - The comment goes above the reported line, not the declaration: above the `catch` line for SW003, above the `Skip`/`Ignore` attribute for SW001.
+  - Only `//` comments count, not `/* */`.
+  - A class-level attribute doesn't reach its methods. Put it on the method.
+  - Two stacked comments don't cover two rules on one line. Use a block or the attribute.
+  - An `ignore-start` without `ignore-end` suppresses nothing.
+  - Rule IDs are `SW###`: `SW001`, not `sw1`.
+- Don't add a local `SlopwatchSuppressAttribute` stub. It skips the checks the real attribute makes on the rule ID and reason.

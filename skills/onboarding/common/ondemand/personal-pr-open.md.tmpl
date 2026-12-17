@@ -1,0 +1,79 @@
+---
+name: personal-pr-open
+description: "Use before you create a pull request (gh pr create, az repos pr create, glab mr create) and when you write or edit a PR body: self-review of your branch first, the repo PR template, blast radius, test results and coverage, badges, and how to try it."
+---
+# Shared personal instructions: opening a PR and PR bodies
+
+## Opening a PR: self-review first
+- Before you create a PR (`gh pr create`, `az repos pr create`, `glab mr create`, or your tool's own step), review your own branch. Skip this when you only edit the body of a PR that already exists.
+- **Review it like someone else's PR.** Follow the `personal-pr-review` skill and use the branch diff against the target branch (`git diff <target>...HEAD`) as the PR. Skip what needs an open PR or another author: existing threads, later rounds, the hidden marker, drafting the review in chat, and asking before PR actions.
+- **The read-only rule doesn't apply.** It's your own branch. Fix every Major. Fix each Minor or list it as left open. Fix or drop Nits.
+- **Run each check once, in this order:**
+  1. Tests with coverage on the base branch, in a separate worktree. This one run gives the review its comparison and the body its base numbers and `new tests`. It stays valid while the target branch doesn't move.
+  2. Build, tests with coverage and the stack's extra checks (such as Slopwatch) on the branch. The review reads these results.
+  3. While you fix findings, run only the tests that cover each fix.
+  4. Right before you create the PR, one final run of build and tests with coverage on the head. It feeds the "Tests" and "Coverage" sections and their badges, and it is the fresh evidence that tests pass. Rerun a slow extra check (mutation testing, for example) only when the code or tests it covers changed since its last run. Otherwise keep its result and its SHA. Nothing changed since run 2? Then run 2 is run 4.
+- Never start another full suite because another step or skill asks for one. Point it at the run above.
+- Open the PR only when no Major is left. Put the self-review in the body: the verdict, your blast radius level, and each Minor left open with the reason. It goes in the template's reviewer-notes section, or in a **Self-review** section after the template's last one.
+<!-- if pr_assign_self = yes -->
+- **Assign the PR to the user.** Every PR you open gets the user's own account as assignee: `gh pr create --assignee @me`, `glab mr create --assignee <user>` (the signed-in user's name from `glab auth status`), or your tool's own assignee field. Opened one without it? Add it right away: `gh pr edit <n> --add-assignee @me` or `glab mr update <n> --assignee <user>`. Azure DevOps PRs have no assignee: skip this there.
+<!-- end if -->
+- **Before you send the body,** check it for unfilled template placeholders, `<!--` hints and agent credit lines (see "Git commits and pull requests" in the shared instructions). Check the diff for secrets and connection strings. If it has any, don't open the PR. Tell the user and remove them from the branch first.
+- **Superpowers installed?** Its skills do these steps. They don't run on top of them. Not installed: skip this point. The names below are as Claude Code shows them; other agents drop the `superpowers:` prefix.
+  - `superpowers:requesting-code-review` is the review step. Brief its reviewer with the rules of the `personal-pr-review` skill, the base SHA and the results of runs 1 and 2. Tell it not to build or run tests again. Don't do a second review of your own.
+  - `superpowers:finishing-a-development-branch`: start it only after the review and fixes are done. Its first step, the full test suite, is run 4. Use that output for the body. Then pick its PR option.
+  - `superpowers:verification-before-completion`: run 4 is its evidence. Quote that output before you create the PR.
+
+## PR bodies: repo template
+- Before writing a PR body, look for the repo's PR template: `.github/pull_request_template.md`, `docs/pull_request_template.md`, `pull_request_template.md` at the root (any case), a `.github/PULL_REQUEST_TEMPLATE/` folder, `.azuredevops/pull_request_template.md`, or `.gitlab/merge_request_templates/`. Several templates: pick the one for this kind of PR, or ask the user when it isn't clear.
+- **No template:** use the sections below as they are.
+- **Template found: it wins on structure.** Keep every heading, its order and its checkboxes. Never rename, reorder or remove a template heading, except one the template itself says to remove when not needed. Fill each `<!-- -->` hint, then delete the hint.
+- Put each section the rules below ask for inside the template section that covers the same thing, not next to it:
+  - Blast radius: the section about impact, risk or affected areas, at its top.
+  - Tests, Coverage and the stack's extra metrics (badges, subsections, SHA line): the testing section. Tick its build and test checkboxes only when that run passed.
+  - How to try it: the testing section's manual or UI verification item, or the section for reviewer notes when there is none.
+  - Self-review (see "Opening a PR: self-review first"): the section for reviewer notes.
+- A rule section with no matching template section goes after the template's last section, never between its sections.
+- Every other rule (badges, SHA line, keeping numbers current, attribution) still applies wherever its section ends up.
+
+## PR bodies: blast radius
+- Every PR body has a **Blast radius** section. Score each changed area by what breaks if it is wrong, not by line count. A one-line middleware change outranks a 300-line rename.
+
+  | Blast radius | Examples |
+  |---|---|
+  | Critical | Middleware, auth, DB migrations, shared kernel, CI/CD |
+  | High | Public API changes, message consumers, ORM/DB configuration, new module |
+  | Medium | New feature following existing patterns, bug fix, new endpoint |
+  | Low | Docs, formatting, renames, logging statements |
+
+- Write the level for the PR (the highest area wins), then one line per area that scores Medium or higher: what changed, why it got that level, and what depends on it. Don't paste the whole table into the body.
+
+## PR bodies: test results and coverage
+- Every PR body has a **Tests** section with numbers from a real run on the PR's head commit, never estimates:
+  - a row of badges at the top (see "PR bodies: badges"): `tests` (passed, failed, skipped) and `new tests` (how many tests the PR adds compared with the base branch, counted from the two runs, not from diff lines);
+  - every failing or skipped test by name, with the reason for a skip.
+- Every PR body has a **Coverage** section from the same run:
+  - a row of badges at the top: `line` and `branch` coverage for the whole suite as base → PR, and `changed files` line coverage;
+  - below them, the changed lines left uncovered (file and lines);
+  - any other per-PR metric the stack's rules add (for example risk hotspots / CRAP scores), each in its own subsection with its own badge.
+- Badges replace the numbers; don't repeat them in a table or sentence below.
+- If tests or coverage couldn't be run, say so and why. Don't leave a section out.
+- Under both sections, one line: the commit they were measured on (short SHA).
+- **Keep them current.** After each new commit pushed to a PR's branch, and once the relevant tests have run on it, update the Tests and Coverage sections (and the stack's extra metrics) in the PR body (`gh pr edit --body-file`), and re-check the blast radius against the new diff. Change only those sections and the SHA line; leave the rest of the body as it is. If the tests didn't run for a commit, keep the old numbers and say which commit they're from.
+
+## PR bodies: badges
+- Static shields.io badges: `![<alt>](https://img.shields.io/badge/<label>-<message>-<color>)`. Badges in one section sit on one line, separated by spaces.
+- Escape in label and message: `-` → `--`, `_` → `__`, space → `%20`, `%` → `%25`, `→` → `%E2%86%92`, `·` → `%C2%B7`, `+` → `%2B`, `(` → `%28`, `)` → `%29`. Never put `/` in badge text: it splits the URL path.
+- Alt text holds the same label and numbers as the badge, so screen readers, search and plain-text views still get them.
+- Colors:
+  - `tests`: `brightgreen` when none failed or skipped, `yellow` when any skipped, `red` when any failed.
+  - `new tests`: always `blue`.
+  - `line`, `branch`: `brightgreen` when PR ≥ base, `red` when it dropped.
+  - `changed files`: `brightgreen` at 80% or more, `yellow` from 60%, `red` below.
+- Only numbers and names of metrics go in a badge URL: never code, file paths, ticket text or anything secret. The URL goes to img.shields.io.
+
+## PR bodies: how to try it
+- Every PR body has a **How to try it** section: one line on what changed for the user, then numbered steps a reviewer follows in the running app to see it. Click paths, screens, sample data, and what they should see before and after.
+- Write steps as a user of the app, not as a developer. No launch, build, migration or `docker compose` commands; the repo's README covers those.
+- No UI? Use the surface users touch: an HTTP request and its response for an API, a command and its output for a CLI, a call and its result for a library.
+- Nothing a user can see (refactor, build or test-only change): say so in one line and point to the tests that cover it. Don't leave the section out.

@@ -1,156 +1,18 @@
+<!-- Stub: short rules that always load. Longer rules live in ondemand/ as a personal skill. -->
 # .NET personal instructions: tests
 
+## Test rules that always apply
 <!-- if test_framework = tunit -->
-## Test stack: TUnit, NSubstitute, AwesomeAssertions
-- New test projects use [TUnit](https://tunit.dev/) (the `TUnit` package), [NSubstitute](https://nsubstitute.github.io/) for test doubles and [AwesomeAssertions](https://github.com/AwesomeAssertions/AwesomeAssertions) for assertions. Not xUnit, NUnit, MSTest, Moq or FluentAssertions.
+- New test projects use TUnit, NSubstitute and AwesomeAssertions.
 <!-- end if -->
 <!-- if test_framework = xunit -->
-## Test stack: xUnit v3, NSubstitute, AwesomeAssertions
-- New test projects use [xUnit v3](https://xunit.net/) (`xunit.v3.mtp-v2`, which `dotnet new xunit3` adds), [NSubstitute](https://nsubstitute.github.io/) for test doubles and [AwesomeAssertions](https://github.com/AwesomeAssertions/AwesomeAssertions) for assertions. Not xUnit v2, TUnit, NUnit, MSTest, Moq or FluentAssertions.
+- New test projects use xUnit v3, NSubstitute and AwesomeAssertions.
 <!-- end if -->
 <!-- if test_framework = nunit -->
-## Test stack: NUnit, NSubstitute, AwesomeAssertions
-- New test projects use [NUnit 4](https://nunit.org/) (`NUnit` with `NUnit3TestAdapter` 5+ and `NUnit.Analyzers`), [NSubstitute](https://nsubstitute.github.io/) for test doubles and [AwesomeAssertions](https://github.com/AwesomeAssertions/AwesomeAssertions) for assertions. Not xUnit, TUnit, MSTest, Moq or FluentAssertions.
+- New test projects use NUnit 4, NSubstitute and AwesomeAssertions.
 <!-- end if -->
-- **Existing suites:** don't rewrite a working suite in another test framework on your own. Suggest the move and ask; never mix two test frameworks in one test project.
-- **FluentAssertions → AwesomeAssertions:** AwesomeAssertions is the Apache-2.0 fork of FluentAssertions (v8+ needs a paid license for commercial use). Suggest the swap when a repo uses FluentAssertions: change the package and replace the `FluentAssertions` namespace with `AwesomeAssertions`; the `Should()` API is the same.
-<!-- if test_framework = tunit -->
-- **TUnit:**
-  - Runs only on Microsoft.Testing.Platform. On the .NET 10+ SDK, `global.json` sets the test runner to `Microsoft.Testing.Platform`, or `dotnet test` won't run it.
-  - Reference the `TUnit` meta package, not just `TUnit.Engine`: it brings code coverage (`dotnet test --coverage`, see "Tests: always collect coverage").
-  - Tests are `[Test]` methods; same behavior with different inputs is `[Arguments(...)]` or `[MethodDataSource(...)]`, not copy-pasted tests.
-  - Async calls take the test's token: add a `CancellationToken` parameter to the test method (with `[Timeout(...)]` where a test can hang).
-  - Tests run in parallel by default. Keep them independent; `[NotInParallel]` only for a resource that truly can't be shared, never to hide shared static state.
-  - Shared setup: a fixture class with `IAsyncInitializer` + `IAsyncDisposable`, injected with `[ClassDataSource<T>(Shared = SharedType.PerClass)]` (or `PerTestSession` for one container per run). Per-test setup: `[Before(Test)]` hooks or the constructor.
-  - Use AwesomeAssertions, not TUnit's own `Assert.That(...)`. One assertion style per project.
-<!-- end if -->
-<!-- if test_framework = xunit -->
-- **xUnit v3:**
-  - Run it on Microsoft.Testing.Platform (`xunit.v3.mtp-v2`). On the .NET 10+ SDK, `global.json` sets the test runner to `Microsoft.Testing.Platform`.
-  - Add `Microsoft.Testing.Extensions.CodeCoverage` to each test project for `dotnet test --coverage` (see "Tests: always collect coverage").
-  - Tests are `[Fact]` methods; same behavior with different inputs is a `[Theory]` with `[InlineData(...)]` or `[MemberData(...)]` (typed with `TheoryData<...>`), not copy-pasted tests.
-  - Async calls take the test's token: `TestContext.Current.CancellationToken` (the xUnit1051 analyzer flags calls that miss it), with `[Fact(Timeout = ...)]` where a test can hang.
-  - Test classes run in parallel, tests within a class one after another. Keep them independent; a shared `[Collection(...)]` only for a resource that truly can't be shared, never to hide shared static state.
-  - Shared setup: a fixture class with `IAsyncLifetime`, used through `IClassFixture<T>`, `ICollectionFixture<T>` or `[assembly: AssemblyFixture(typeof(T))]` (one container per run). Per-test setup: the constructor, plus `IAsyncLifetime` on the test class for async work.
-  - Use AwesomeAssertions, not xUnit's own `Assert.Equal(...)`. One assertion style per project.
-<!-- end if -->
-<!-- if test_framework = nunit -->
-- **NUnit:**
-  - Run it on Microsoft.Testing.Platform: `NUnit3TestAdapter` 5+ with `<EnableNUnitRunner>true</EnableNUnitRunner>` and `<OutputType>Exe</OutputType>`. On the .NET 10+ SDK, `global.json` sets the test runner to `Microsoft.Testing.Platform`.
-  - Add `Microsoft.Testing.Extensions.CodeCoverage` to each test project for `dotnet test --coverage` (see "Tests: always collect coverage").
-  - Tests are `[Test]` methods; same behavior with different inputs is `[TestCase(...)]` or `[TestCaseSource(...)]`, not copy-pasted tests.
-  - Async calls take the test's token: `[CancelAfter(...)]` on the test and a `CancellationToken` as the last parameter (or `TestContext.CurrentContext.CancellationToken`).
-  - NUnit runs tests one after another unless told otherwise: add `[assembly: Parallelizable(ParallelScope.Fixtures)]` and keep tests independent; `[NonParallelizable]` only for a resource that truly can't be shared.
-  - NUnit uses one instance of a test class for all its tests. Put `[FixtureLifeCycle(LifeCycle.InstancePerTestCase)]` on classes that keep per-test state in fields, or reset it in `[SetUp]`.
-  - Shared setup: `[OneTimeSetUp]`/`[OneTimeTearDown]` per class, a `[SetUpFixture]` for once per namespace or run (one container per run). Per-test setup: `[SetUp]`/`[TearDown]`.
-  - Use AwesomeAssertions, not NUnit's own `Assert.That(...)`. One assertion style per project.
-<!-- end if -->
-- **NSubstitute:** only for edges you don't own (see "Tests: behavior, not implementation"). `Substitute.For<IPaymentGateway>()`, `.Returns(...)` to stub, `.Received(1).ChargeAsync(...)` only when the call itself is the behavior. Add `NSubstitute.Analyzers.CSharp` to catch substituting non-virtual members.
-- **AwesomeAssertions:** `result.Should().BeEquivalentTo(expected)` for object graphs, `await act.Should().ThrowAsync<ArgumentException>()` for exceptions that guard against bugs. Expected failures are return values (see "Error handling" in the ASP.NET Core instructions): assert on the returned problem, not on a throw. `using (new AssertionScope())` when several checks on one result should all report.
-<!-- if test_framework = tunit -->
-  ```csharp
-  public sealed class PlaceOrderTests
-  {
-      private readonly IPaymentGateway _payments = Substitute.For<IPaymentGateway>();
+- Never mix two test frameworks in one test project, and never rewrite a working suite in another one on your own.
+- After writing or changing tests, run Stryker.NET on the changed lines.
 
-      [Test]
-      public async Task PlaceOrder_WhenPaymentDeclined_ReturnsDeclined(CancellationToken ct)
-      {
-          _payments.ChargeAsync(Arg.Any<Money>(), ct).Returns(PaymentResult.Declined);
-          var handler = new PlaceOrderHandler(_payments);
-
-          var result = await handler.HandleAsync(new PlaceOrder(OrderId: 42, Total: new Money(10m, "EUR")), ct);
-
-          result.Should().Be(PlaceOrderResult.Declined);
-      }
-  }
-  ```
-<!-- end if -->
-<!-- if test_framework = xunit -->
-  ```csharp
-  public sealed class PlaceOrderTests
-  {
-      private readonly IPaymentGateway _payments = Substitute.For<IPaymentGateway>();
-
-      [Fact]
-      public async Task PlaceOrder_WhenPaymentDeclined_ReturnsDeclined()
-      {
-          var ct = TestContext.Current.CancellationToken;
-          _payments.ChargeAsync(Arg.Any<Money>(), ct).Returns(PaymentResult.Declined);
-          var handler = new PlaceOrderHandler(_payments);
-
-          var result = await handler.HandleAsync(new PlaceOrder(OrderId: 42, Total: new Money(10m, "EUR")), ct);
-
-          result.Should().Be(PlaceOrderResult.Declined);
-      }
-  }
-  ```
-<!-- end if -->
-<!-- if test_framework = nunit -->
-  ```csharp
-  [FixtureLifeCycle(LifeCycle.InstancePerTestCase)]
-  public sealed class PlaceOrderTests
-  {
-      private readonly IPaymentGateway _payments = Substitute.For<IPaymentGateway>();
-
-      [Test]
-      [CancelAfter(10_000)]
-      public async Task PlaceOrder_WhenPaymentDeclined_ReturnsDeclined(CancellationToken ct)
-      {
-          _payments.ChargeAsync(Arg.Any<Money>(), ct).Returns(PaymentResult.Declined);
-          var handler = new PlaceOrderHandler(_payments);
-
-          var result = await handler.HandleAsync(new PlaceOrder(OrderId: 42, Total: new Money(10m, "EUR")), ct);
-
-          result.Should().Be(PlaceOrderResult.Declined);
-      }
-  }
-  ```
-<!-- end if -->
-
-<!-- if snapshot_tests = yes -->
-## Snapshot tests with Verify
-- Use [Verify](https://github.com/VerifyTests/Verify) for outputs too big or too shaped to assert field by field: API response bodies, serialized contracts and messages, generated documents and emails, the public API surface of a library. Not for single values; that's a normal assertion.
-- `return Verify(result);`, or `await Verify(response)` for an HTTP response. The `*.verified.*` files are committed and reviewed like code; `*.received.*` never are (`.gitignore`).
-<!-- end if -->
-<!-- if test_framework = tunit and snapshot_tests = yes -->
-- Package: `Verify.TUnit`, next to the test framework in every test project that has snapshot tests.
-<!-- end if -->
-<!-- if test_framework = xunit and snapshot_tests = yes -->
-- Package: `Verify.XunitV3`, next to the test framework in every test project that has snapshot tests.
-<!-- end if -->
-<!-- if test_framework = nunit and snapshot_tests = yes -->
-- Package: `Verify.NUnit`, next to the test framework in every test project that has snapshot tests.
-<!-- end if -->
-<!-- if snapshot_tests = yes -->
-- **Scrub what changes on every run** (generated IDs, timestamps, tokens). Verify scrubs `Guid` and `DateTime` values by default; add `ScrubMember(...)`/`ScrubInlineGuids()` for the rest, never accept a snapshot that changes each run.
-- A changed snapshot is a behavior change: in a PR, read the `.verified` diff like any other code change. Accept a new snapshot only after reading it; never bulk-accept or turn on `AutoVerify` to make tests pass.
-- Add the Verify convention check once per test project: a test method `public Task Run() => VerifyChecks.Run();` (`[Fact]` in xUnit, `[Test]` in TUnit and NUnit). It checks the `.gitignore`/`.gitattributes` setup.
-- `.gitattributes` for snapshots: `*.verified.txt text eol=lf working-tree-encoding=UTF-8` (same for `.xml` and `.json`), `*.verified.bin binary`.
-<!-- end if -->
-
-<!-- if coverage_report = yes -->
-## Coverage report and risk hotspots (ReportGenerator)
-- After collecting coverage, turn it into a report with ReportGenerator, run with `dotnet dnx` (.NET 10+ SDK; nothing is installed in the repo):
-  ```
-  dotnet dnx --yes dotnet-reportgenerator-globaltool -reports:"**/TestResults/**/*.cobertura.xml" -targetdir:coverage-report -reporttypes:"Html;MarkdownSummaryGithub"
-  ```
-  Keep `coverage-report/` out of git.
-- **Risk hotspots (CRAP score):** methods that are both complex and poorly tested. ReportGenerator computes the score from the method complexity in the Cobertura file, which both `dotnet test --coverage` (Microsoft.Testing.Platform) and coverlet write. "No risk hotspots found" means no method is over the threshold, not that the data is missing; the per-method CRAP score is on each class page.
-- New or changed methods stay under a CRAP score of 30. Over it: add tests for the uncovered branches first, then split the method. Don't lower the threshold.
-- The PR body's Coverage section has its own `### Risk hotspots (CRAP)` subsection. It opens with a `CRAP max` badge: the highest score among changed methods, with the threshold (`9.8 (limit 30)`). `brightgreen` when at or under 30, `red` over it. Below it, a table of changed methods: method, CRAP score, cyclomatic complexity, coverage. List every changed method over the threshold. If none is over it, list the three highest.
-- PR comparison: generate the summary for the base branch and for the PR head, and compare the two.
-<!-- end if -->
-
-## Mutation testing with Stryker.NET
-- After writing or changing tests, run Stryker.NET (`dotnet stryker`) from the test project that covers the change.
-- Stryker is a local tool in the repo's tool manifest. If it's missing, add it with `dotnet tool install dotnet-stryker --tool-manifest <manifest>` (see "Local tool manifest" in the .NET instructions). A `stryker-config.json` in the test project is fine too.
-- **Scope the run to the changed lines, not whole files and never the whole project.** Stryker's `--mutate` takes spans after the file glob: `-m "**/OrderService.cs{1200..1480}{3010..3395}"`. A span is `{start..end}` in **character offsets** into the file (0-based, not line numbers), and Stryker keeps only mutants that sit fully inside a span. Don't use `--since`: it works per file and mutates every line of each changed file.
-  1. Find the changed lines of each changed source file (production code, not tests): `git diff -U0 $(git merge-base <base-branch> HEAD) -- <file>`. This includes uncommitted work. Each hunk header `@@ -a,b +start,count @@` with `count` above 0 covers lines `start` to `start + count - 1`. A hunk with `count` 0 only deletes lines: nothing to mutate there.
-  2. Turn each line range into a character span: read the file's text the way the compiler does (UTF-8, a BOM dropped, line endings kept, so CRLF counts as 2 characters). `start` is the offset of the first character of the first line. `end` is exclusive: the offset just past the last character of the last line, before its line break. Using the last character itself drops mutants that end the line. Merge spans that touch or overlap. Compute the offsets with a short script, never by hand.
-  3. Pass one `-m` per file with all its spans chained after the glob. Quote it, since `{` and `}` mean something to the shell.
-  4. New file: pass it without spans, so it's mutated whole. Only tests changed and no production code: mutate the members those tests exercise, using the line ranges of those members.
-- A mutant that spans changed and unchanged lines (a whole `if` block where only one line changed, say) falls outside the span and is skipped. That's expected.
-- Keep reports out of git: onboarding adds `StrykerOutput/` to `.gitignore`. Add it there if it's missing, or write reports elsewhere with `--output <dir>`.
-- Run it in the background. Report surviving mutants and fix them by strengthening the tests.
-- The PR body's Coverage section has its own `### Mutation testing (Stryker.NET)` subsection. It opens with a `mutation` badge: score and counts (`93% · 65 killed · 4 survived · 1 no coverage`). `brightgreen` at 80% or more, `yellow` from 60%, `red` below (Stryker's default thresholds). Below it: the test project and the scope the run used (each file with its line ranges, or "whole file" for new files), then each surviving mutant by file and line, with why it can stay.
+## On-demand skills
+- Load the `personal-dotnet-tests` skill before you write, change, run or review .NET tests, or run `dotnet test` or `dotnet stryker`.

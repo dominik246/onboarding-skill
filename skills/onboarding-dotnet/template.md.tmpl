@@ -1,18 +1,5 @@
 # .NET personal instructions
 
-## Solution files: .slnx, not .sln
-- Use the XML `.slnx` solution format. It has no GUIDs, diffs and merges cleanly, and can be edited by hand. It needs .NET SDK 9.0.200+ and Visual Studio 17.13+.
-- New solution: `dotnet new sln -n <Name>` (`.slnx` is the default from .NET 10; on .NET 9 add `--format slnx`).
-- **Repo still has a `.sln`:** suggest migrating to the user; don't do it unasked. Once they agree:
-  1. Run `dotnet sln <Name>.sln migrate` from the solution folder. It writes `<Name>.slnx` next to it.
-  2. Build with the new file, then delete the old `.sln`. Never keep both: commands that look for a solution file find two and fail.
-  3. Update every reference to the old file name: CI workflows, Dockerfiles, scripts, `dotnet format` and `dotnet test` commands, docs.
-
-## PR reviews: check formatting
-- On every PR review, check out its branch and run `dotnet format --verify-no-changes` from the repo root (pass the solution file if the root has more than one).
-- If CSharpier is in the repo's tool manifest, skip the whitespace part, which would fight CSharpier. Run `dotnet format style --verify-no-changes` and `dotnet format analyzers --verify-no-changes`, then `dotnet tool restore` and `dotnet csharpier check .`.
-- A non-zero exit means files aren't formatted. Report each file it lists as a review finding. Don't fix the formatting as part of the review.
-
 ## NuGet packages: security, licenses, updates
 - Keep NuGet audit on (it is by default; never set `<NuGetAudit>false</NuGetAudit>`). On .NET 10 it checks transitive packages too; on older SDKs set `<NuGetAuditMode>all</NuGetAuditMode>`.
 - High and critical advisories fail the build: `<WarningsAsErrors>$(WarningsAsErrors);NU1903;NU1904</WarningsAsErrors>` in `Directory.Build.props` (not needed with `TreatWarningsAsErrors`). Never silence an advisory with `NoWarn` or `NuGetAuditSuppress` without a reason the user agreed to.
@@ -22,46 +9,17 @@
 - Update one package (or one family) at a time, with build and tests between, never a blind "update all".
 - Add packages with the CLI (`dotnet package add`, or `dotnet add package` before the .NET 10 SDK), which respects Central Package Management, rather than editing XML by hand.
 
-## PR reviews: check packages
-- When a PR adds or changes a package, run `dotnet package list --vulnerable --include-transitive` on its branch (`dotnet list package --vulnerable --include-transitive` before the .NET 10 SDK). Report any vulnerable package as a finding.
-- Also flag: a new package with a commercial or unknown license, a major-version jump, a version not managed centrally when the repo uses Central Package Management (a `Version` on a `PackageReference`, a `VersionOverride`), and any new `NoWarn`/`NuGetAuditSuppress` for `NU19xx`.
-
-## CI quality gate
-- Every PR runs, and must pass before merge: restore with NuGet audit, build with warnings as errors, the formatting check (same commands as "PR reviews: check formatting"), and the tests with coverage. The Slopwatch job joins them when the repo has it.
-- The gate runs the same commands an agent runs locally. Never add `continue-on-error`, skip a step, or lower a threshold to get a PR green; fix the cause.
-- Pin the SDK through `global.json` (`actions/setup-dotnet` reads it), so CI and local builds use the same SDK.
-
 ## Local tool manifest
 - A repo has one local tool manifest, `<manifest>`: `.config/dotnet-tools.json` if it exists, else `dotnet-tools.json` at the repo root. Both exist? Use `.config/` (`dotnet` reads it first) and leave the root one alone.
 - Neither exists: create it in `.config/` with `dotnet new tool-manifest -o .config`. SDK 10 and later put it at the repo root when `-o` is left out.
 - Install every local tool with `--tool-manifest <manifest>`, so it lands in that file and never starts a second manifest.
 
-## PR reviews: run Slopwatch
-- When reviewing a PR, check out its branch and run Slopwatch (`dotnet slopwatch`) from the repo root. It catches shortcuts that make a build or test pass: skipped tests, suppressed warnings, empty `catch` blocks, delays in tests, `NoWarn` in project files, Central Package Management bypass, and `dynamic`.
-- Slopwatch is a local tool in the repo's tool manifest. Run `dotnet tool restore` first. If it's missing, add it with `dotnet tool install Slopwatch.Cmd --tool-manifest <manifest>` (see "Local tool manifest").
-- With `.slopwatch/baseline.json` in the repo: run `dotnet slopwatch analyze -d . --fail-on warning`. It reports only issues the baseline doesn't already hold.
-- Without a baseline: run `dotnet slopwatch analyze -d . --no-baseline --output json`, and keep only findings in files the PR changed (`git diff --name-only <base-branch>...HEAD`). Don't create the baseline as part of the review.
-- Exit code 1 means findings, not a broken tool. Report each one as a review finding with its rule ID, file and line. Exit code 2 without `--hook` means bad input, such as a missing or outdated baseline: read the message.
-- Also flag what hides slop from the tool: any change to `.slopwatch/baseline.json` or `.slopwatch/config.json`, and every new `slopwatch-ignore` comment or `[SlopwatchSuppress]` attribute. Each one needs a specific reason that holds up; "flaky" or "false positive" doesn't.
-- When fixing a finding, fix the code. Never add a suppression or run `--update-baseline` to make the check pass.
 
-## PR bodies: Slopwatch
-- The PR body's Coverage section has its own `### Slopwatch` subsection, from a run on the PR head with the same command as "PR reviews: run Slopwatch". Count only new findings: against the baseline, or in changed files without one.
-- It opens with a `slopwatch` badge (see "PR bodies: badges"): `clean` in `brightgreen`, `<n> warnings` in `yellow`, or `<n> errors · <n> warnings` in `red` when any error.
-- Below it, each finding as Slopwatch prints its header line (`<path>(<line>,<col>): <severity> <ruleId>: <message>`) in a code block, then one line on what happens to it: fixed in which commit, or why it stays. Clean run: the badge alone.
-- List every new `slopwatch-ignore` comment, `[SlopwatchSuppress]` attribute and baseline or config change too, with its reason.
+## .NET rules that always apply
+- New solutions use `.slnx`, not `.sln`. Repo still has a `.sln`? Suggest migrating, and don't do it unasked.
+- Never add `continue-on-error`, skip a CI step or lower a threshold to get a PR through.
+- A check finds a problem? Fix the code. Never add a Slopwatch suppression or run `--update-baseline` to make it pass.
 
-## Slopwatch suppressions
-- A suppression is not a fix. Add one only when the pattern is truly needed: platform-specific code, interop, generated code, or a test that must use real timing. Ask the user before adding one.
-- Whole paths (generated code): add an entry to `.slopwatch/config.json` with `ruleId`, `pattern` and a `justification`. To leave a path out of analysis entirely, pass `--exclude "<glob>,<glob>"` instead.
-- One spot in C#: `// slopwatch-ignore: SW004 <reason>` covers its own line and the next. For a range, use `// slopwatch-ignore-start: SW002 <reason>` and `// slopwatch-ignore-end`. For a whole method, use `[SlopwatchSuppress("SW021", "<reason>", "<category>")]`.
-- In `.csproj`, `.props` and `.targets`: `<!-- slopwatch-ignore: SW005 <reason> -->` on the line directly above the element.
-- Rules that make a suppression silently do nothing:
-  - The reason must be at least 20 characters. Generic reasons like "false positive" are rejected.
-  - The comment goes above the reported line, not the declaration: above the `catch` line for SW003, above the `Skip`/`Ignore` attribute for SW001.
-  - Only `//` comments count, not `/* */`.
-  - A class-level attribute doesn't reach its methods. Put it on the method.
-  - Two stacked comments don't cover two rules on one line. Use a block or the attribute.
-  - An `ignore-start` without `ignore-end` suppresses nothing.
-  - Rule IDs are `SW###`: `SW001`, not `sw1`.
-- Don't add a local `SlopwatchSuppressAttribute` stub. It skips the checks the real attribute makes on the rule ID and reason.
+## On-demand skills
+- Load the `personal-dotnet` skill before you change solution files, `Directory.Build.props`, CI workflows, or Slopwatch suppressions.
+- Load the `personal-dotnet-pr` skill when you review a PR in a .NET repo, or open one or write its body.

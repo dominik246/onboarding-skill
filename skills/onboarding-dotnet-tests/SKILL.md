@@ -28,4 +28,4 @@ After install, look again. Still missing: stop and say so.
 
 ## Step 2: Hand over to the core
 
-Read core's `SKILL.md` and follow it **for pack `dotnet-tests`** (core add its built-in `common` pack, and packs this one require when they have no state yet). This pack's folder is pack folder core read (`pack.md`, `questions.md`, `template.md.tmpl`, `setup.md`).
+Read core's `SKILL.md` and follow it **for pack `dotnet-tests`** (core add its built-in `common` pack, and packs this one require when they have no state yet). This pack's folder is pack folder core read (`pack.md`, `questions.md`, `template.md.tmpl`, `ondemand/`, `setup.md`).

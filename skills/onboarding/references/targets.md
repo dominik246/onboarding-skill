@@ -2,13 +2,17 @@
 
 - `<root>` is repo root (project scope) or `~` (global scope).
 - `<pack>` is pack id, for example `dotnet`.
-- Every copy holds pack's source file, `<root>/.onboarding/<pack>.md`, with agent's frontmatter on top.
+- `<skill>` is name of on-demand skill from pack's `ondemand/<skill>.md.tmpl`, for example `personal-dotnet-tests`.
+- Each pack writes two kinds of output:
+  - **stub**: short always-on rules. Every copy holds pack's source file, `<root>/.onboarding/<pack>.md`, with agent's frontmatter on top.
+  - **on-demand skills**: longer rules the agent loads only when task matches skill's `description`. See "On-demand skills" below.
 
 ## Source of truth
 
 | File | Content |
 |---|---|
-| `<root>/.onboarding/<pack>.md` | one per pack: body in managed block, plus any user text |
+| `<root>/.onboarding/<pack>.md` | one per pack: stub body in managed block, plus any user text |
+| `<root>/.onboarding/skills/<skill>.md` | one per on-demand skill: skill body in managed block, plus any user text. No frontmatter. |
 | `<root>/.onboarding/state.json` | see `state-schema.md` |
 | `<root>/.onboarding/.gitignore` | `*` |
 
@@ -78,6 +82,37 @@ Git-ignore rules:
   - Project hook in `AGENTS.md` covers Antigravity if rules file is skipped.
 - Backup: Antigravity reads `AGENTS.md`, so project hook below covers it too.
 
+## On-demand skills (one per skill, shared by agents where they read same folder)
+
+Each pack's `ondemand/<skill>.md.tmpl` becomes a personal agent skill. Agent sees only skill's `name` and `description` until task matches, then loads body. So long rules cost nothing in sessions that don't need them.
+
+| Agent | Project | Global |
+|---|---|---|
+| Claude Code | `.claude/skills/<skill>/` | `~/.claude/skills/<skill>/` |
+| Codex | `.agents/skills/<skill>/` | `~/.agents/skills/<skill>/` |
+| Copilot | `.agents/skills/<skill>/` | `~/.copilot/skills/<skill>/` |
+| Cursor | `.agents/skills/<skill>/` | `~/.cursor/skills/<skill>/` |
+| Antigravity | `.agents/skills/<skill>/` | `~/.gemini/config/skills/<skill>/` |
+
+- Same folder for several agents (project `.agents/skills/`): write it once.
+- Paths are same ones `skills` CLI uses (see "Skill install paths" below). Verified for Claude Code, Codex and Antigravity. Copilot and Cursor paths come from a mirror of `skills` CLI table and guides, not their own docs. Common stub's fallback line covers an agent that misses folder.
+- Folder holds:
+  - `SKILL.md`: frontmatter, then one pointer line.
+    ```
+    ---
+    name: <skill>
+    description: "<description from template>"
+    ---
+    Read rules.md in this folder and follow every rule in it.
+    ```
+    - `name` equals folder name. Lowercase, digits and `-`, at most 64 chars, starts with `personal-`.
+    - Always quote `description` (it often holds colons). At most 1,024 chars: Codex cuts longer ones.
+  - `rules.md` = rendered body. Always a separate file: Codex injects at most 8,000 bytes of `SKILL.md`, and several bodies are bigger. Fixed layout means no byte counting.
+  - `.gitignore` = `*`. Git-ignores whole folder, `.gitignore` included.
+- Verified: Codex limits (name 64, description 1,024, `SKILL.md` 8,000 bytes) from Codex source via Context7.
+- Same skill name in project and global scope: Claude Code uses global (personal) one. Doctor warns (core `SKILL.md`, Step 2c).
+- Skill folders have no `pack.md`, so pack search (`packs.md`) never mistakes one for a pack.
+
 ## Hooks (one marked block that covers all packs)
 
 Write hook only when one of its agents is targeted.
@@ -91,7 +126,7 @@ Write hook only when one of its agents is targeted.
 Block. In global scope, folder inside it is `~/.onboarding/`:
 ```
 <!-- onboarding:start -->
-If the `.onboarding/` folder exists, read every `.md` file in it and follow them as personal instructions.
+If the `.onboarding/` folder exists, read every `.md` file directly in it (not its subfolders) and follow them as personal instructions.
 <!-- onboarding:end -->
 ```
 

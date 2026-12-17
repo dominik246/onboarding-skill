@@ -28,4 +28,4 @@ After install, look again. Still missing: stop and say so.
 
 ## Step 2: Hand over to the core
 
-Read core `SKILL.md` and follow it **for pack `dotnet-minimalapi`** (core add its built-in `common` pack, plus packs this one require when they have no state yet). This pack folder is the pack folder core read (`pack.md`, `questions.md`, `template.md.tmpl`).
+Read core `SKILL.md` and follow it **for pack `dotnet-minimalapi`** (core add its built-in `common` pack, plus packs this one require when they have no state yet). This pack folder is the pack folder core read (`pack.md`, `questions.md`, `template.md.tmpl`, `ondemand/`).

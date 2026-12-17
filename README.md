@@ -22,8 +22,9 @@ A core skill plus packs that set up personal instructions for five coding agents
 - **Packs are chosen by install.** Install only the packs you use. The skill never looks at project files to choose a pack, so you can run onboarding before the project exists.
 - **Shared rules:** `common` always runs, even when you run a single pack. Put a rule there when it isn't about one stack.
 - **First run:** asks each pack's questions, then writes:
-  - one source file per pack, `.onboarding/<pack>.md`
-  - a native copy per pack for each agent it detects
+  - a short always-on rules file per pack: source `.onboarding/<pack>.md`, plus a native copy for each agent it detects
+  - the longer rules as on-demand personal skills (`personal-dotnet-tests`, `personal-pr-review`, ...): source `.onboarding/skills/<skill>.md`, plus a skill folder per agent (`.claude/skills/`, `.agents/skills/`)
+- **On demand:** an agent sees only a skill's name and description until a task needs it, so the full rule set (about 16k words for every .NET pack) doesn't sit in every session. Rules that must never be missed, such as security rules, stay in the always-on file.
 - **Re-run:** reports what changed from the defaults, from the last run, or by hand. Then it asks again, with the current answers pre-filled.
 - **Git:** everything it writes is git-ignored by a `.gitignore` inside the same folder. The one exception is a small marked hook block in `AGENTS.md`, which Codex needs.
 
@@ -79,7 +80,7 @@ Antigravity's IDE docs don't say how to start a skill by hand; asking for it by 
 ## Add a pack
 
 1. Copy a small pack such as `skills/onboarding-dotnet-refit/` to `skills/onboarding-<id>/`. Keep one technology per pack.
-2. Edit `pack.md` (`id`, `title`, `version`, and `requires` or `exclusive` if needed), `questions.md` and `template.md.tmpl`.
+2. Edit `pack.md` (`id`, `title`, `version`, and `requires` or `exclusive` if needed), `questions.md`, `template.md.tmpl` (short always-on rules) and `ondemand/personal-<id>.md.tmpl` (the rest, with a `description` that says when to load it).
 3. Change the `name` and `description` in `SKILL.md`.
 
 See `skills/onboarding/references/packs.md` for the layout.

@@ -12,6 +12,11 @@ Same format as any pack's `questions.md`.
 - type: bool
 - default: no
 
+## pr_assign_self
+- prompt: When the agent opens a PR, should it assign the PR to you (your own account on the git host)?
+- type: bool
+- default: yes
+
 ## tool_runtime
 - prompt: When an agent needs a tool or download (CLI, SDK, browser driver, database, scanner), run it in a Docker container or install it native on your OS?
 - type: choice

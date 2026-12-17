@@ -112,7 +112,46 @@
 - **Short and plain.** Each finding says what is wrong and why, in a line or two. Don't over-explain, don't suggest fixes or alternatives, don't praise. Only point out issues.
 - **Inline first.** Put every finding that maps to a diff line on that line as an inline comment. Only what can't anchor to a line (a missing file or test, something across the PR) goes in the summary, briefly. No long list of findings in the summary.
 - **One review, not loose comments.** Post the summary and all inline comments together as a single review submission (on GitHub: one `POST /repos/{owner}/{repo}/pulls/{number}/reviews` with `body`, `event` and `comments[]`). Never post a comment per finding, and never post inline comments without the summary.
-- **Summary:** a few lines: what the PR does, your blast radius level (and the body's, if it differs), and the verdict.
+- **Summary:** use this structure, in this order. Leave out a section with nothing in it.
+
+  ```markdown
+  ## <ticket ID> review: <Approve | Request changes | Comment>
+  Reviewed at `<sha>`. <N> new comments: <n> Major, <n> Minor, <n> Comment, <n> Nit.
+
+  ### Before approval
+  Blocking:
+  - [ ] <issue>, breaks <AC x.y> (<reviewer>, <link>)
+  - [ ] <issue> (my <label>, <link>)
+
+  Non-blocking:
+  - [ ] <issue> (<link>)
+
+  PR body, <blocking | please fix>:
+  - [ ] Add <missing sections, e.g. Blast radius, Tests and Coverage badges, commit SHA, "How to try it">
+  - [ ] <claim in the body that needs evidence, e.g. compare listed test failures with the base branch>
+  - [ ] <agreement made outside the ticket, e.g. AC changes, recorded on the ticket so QA can check them>
+
+  I agree with <other reviewer>'s open points and haven't repeated them. The other comments are new.
+
+  ### Blast radius: <Low | Medium | High | Critical>
+  <"The PR body doesn't state one." or "The body says <level>."> My reasons:
+  - <data change, e.g. a migration that deletes or rewrites existing rows>
+  - <new or changed workflow states or transitions>
+  - <permission or access change on existing routes>
+  - <new behavior that changes the status of existing records>
+
+  <details><summary>What the PR does</summary>
+
+  Everything sits behind `<feature flag>`.
+  - <feature 1>
+  - <feature 2>
+  </details>
+  ```
+
+  - The verdict goes in the title, never at the bottom.
+  - **Before approval** is the one list of what must change, other reviewers' open points included. Each item links to its thread and names the acceptance criterion it breaks. Mark every item blocking or not. Items here are links and one-line names, not the findings themselves: the finding stays in its inline comment.
+  - Say what any abbreviation or ticket-specific term means the first time it appears.
+  - **What the PR does** stays collapsed and last: the author already knows it.
 - **Labels:** start every inline comment with one of **Major**, **Minor**, **Nit** or **Comment**.
   - Major: wrong behavior, data loss, security hole, broken contract. Must change before merge.
   - Minor: real issue with limited impact.

@@ -32,9 +32,25 @@ A review of the PR in `example-dotnet-pr-body.md`, posted as one review: the sum
 
 Round 1. The Major above blocks merge, so the review is submitted as **Request changes**.
 
-> Releases reserved stock as soon as `OrderCancelled` arrives, instead of waiting for the nightly job. Blast radius: Critical (migration), same as the body.
+> ## INV-238 review: Request changes
+> Reviewed at `7c2e0d4`. 4 new comments: 1 Major, 1 Minor, 1 Comment, 1 Nit.
 >
-> Requesting changes: one Major on line 41, where already-released reservations are released again and inflate available stock.
+> ### Before approval
+> Blocking:
+> - [ ] Already-released reservations are released again and inflate available stock (my Major, line 41)
+>
+> Non-blocking:
+> - [ ] Cancellation token not passed to `SaveChangesAsync` (my Minor, line 58)
+>
+> ### Blast radius: Critical
+> The body says Critical too. My reasons:
+> - Migration `20261217_AddProcessedMessages` creates a table and a unique index
+> - Stock now changes on every `OrderCancelled` message, not only in the nightly job
+>
+> <details><summary>What the PR does</summary>
+>
+> - Releases reserved stock as soon as `OrderCancelled` arrives, instead of waiting for the nightly job
+> </details>
 >
 > <!-- review: round=1 sha=7c2e0d4 -->
 
@@ -58,9 +74,11 @@ Round 3. The author fixed both Majors and the Minor, and every thread is resolve
 
 > **Comment:** This test runs the job and the consumer at the same time with a fixed seed. Does it fail on `main`? That would show it catches the race.
 
-> Round 3, changes since `9a41f3e`: the race fix and its test. Both Majors and the Minor are fixed. Blast radius still Critical.
+> ## INV-238 review: Approve
+> Reviewed at `b52c7e0`, changes since `9a41f3e`: the race fix and its test. 2 new comments: 1 Comment, 1 Nit. Both Majors and the Minor are fixed.
 >
-> Approving. One Nit and one question, neither blocks merge.
+> ### Blast radius: Critical
+> Unchanged since round 1.
 >
 > <!-- review: round=3 sha=b52c7e0 -->
 

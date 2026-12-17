@@ -28,7 +28,7 @@
 - `targets`: settings file path.
 
 ## attribution
-- mode: silent. `agent_in_commits` and `agent_in_pr` questions already asked user.
+- mode: silent. `agent_credit` question already asked user.
 - scope: any
 - Only when `claude-code` is targeted. Else record `status: skipped` and stop.
 - Why: template rule alone is prose. Claude Code harness still tell model to add `Co-Authored-By` trailer and "Generated with Claude Code" PR line. This setting change Claude Code's own default text. Template rule stay as backstop.
@@ -43,17 +43,15 @@ Same file as `agent_teams`:
 Use object form, not `"attribution": false`. Older Claude Code versions read only object form.
 Keys this action owns, by answer:
 
-| `agent_in_commits` | `agent_in_pr` | `commit` | `pr` | `sessionUrl` |
-|---|---|---|---|---|
-| no | no | `""` | `""` | `false` |
-| no | yes | `""` | not set by us | not set by us |
-| yes | no | not set by us | `""` | not set by us |
-| yes | yes | not set by us | not set by us | not set by us |
+| `agent_credit` | `commit` | `pr` | `sessionUrl` |
+|---|---|---|---|
+| no | `""` | `""` | `false` |
+| yes | not set by us | not set by us | not set by us |
 
 - "Not set by us": if key holds value this action would write (`""`, or `false` for `sessionUrl`) and state says this action wrote it (`owned` list), remove it. Else leave it. Text or value user wrote stays.
 - Remove `attribution` object if it ends up empty.
 - File missing: create it as `{}`. `attribution` object missing: create it too.
-- `attribution` is already `false` (user set it by hand): both answers `no` means in place, change nothing. Any answer `yes`: leave it, and say in report that `attribution: false` still hides that credit.
+- `attribution` is already `false` (user set it by hand): answer `no` means in place, change nothing. Answer `yes`: leave it, and say in report that `attribution: false` still hides the credit.
 - Leave deprecated `includeCoAuthoredBy` alone. Claude Code ignore it once `commit` or `pr` is set.
 - Change no other key. Keep JSON valid.
 
@@ -61,12 +59,46 @@ Keys this action owns, by answer:
 Same as `agent_teams` step 3.
 
 ### 4. Check (re-run)
-- In place when every key the table sets has that value, and no key in `owned` is left over from an old answer. Keys the table doesn't set are not checked. `attribution: false` counts as in place for both `no`.
+- In place when every key the table sets has that value, and no key in `owned` is left over from an old answer. Keys the table doesn't set are not checked. `attribution: false` counts as in place for `no`.
 
 ### 5. Record
 - `status`: `added` (key set or removed), `already-present` (already matched), or `skipped` (Claude Code not targeted).
 - `targets`: settings file path.
 - `owned`: keys this action wrote, for example `["commit", "pr", "sessionUrl"]`. Key that already held same value before first run is not owned.
+
+## docker_permission
+- mode: silent. `docker_permission` question already asked user.
+- scope: any
+- Only when `claude-code` is targeted. Else record `status: skipped` and stop. Other agents get only template rule.
+- Why: template rule alone is prose. Claude Code still shows its own permission prompt for each `docker` command. Allow rules stop that prompt.
+- Docs: https://code.claude.com/docs/en/permissions
+
+### 1. Pick the file
+Same file as `agent_teams`.
+
+### 2. Apply
+Rules this action owns:
+- `permissions.allow`: `Bash(docker *)`, `PowerShell(docker *)`
+- `permissions.ask`: for each of `Bash` and `PowerShell`: `<Tool>(docker rm *)`, `<Tool>(docker rmi *)`, `<Tool>(docker volume rm *)`, `<Tool>(docker container rm *)`, `<Tool>(docker image rm *)`, `<Tool>(docker *prune*)`, `<Tool>(docker compose *down*-v*)`, `<Tool>(docker push *)`, `<Tool>(docker login *)`, `<Tool>(docker logout *)`
+
+Claude Code checks `ask` before `allow`, so deletes, pushes and logins still prompt. `*down*-v*` also catches `--volumes`.
+
+- Answer `allow` (and `tool_runtime = docker`): add each rule missing from its array. Rule already there before this action: leave it, don't record it as owned.
+- Answer `ask`, or `tool_runtime = native` (question not asked): remove only rules in `owned`. Remove `allow`/`ask` array if it ends up empty, and `permissions` object if empty.
+- File missing: create it as `{}`. `permissions` or its arrays missing: create them.
+- Change no other rule or key. Keep JSON valid.
+- With `allow`, run `docker` commands in later steps of this run without asking too.
+
+### 3. Keep it out of git (project scope only)
+Same as `agent_teams` step 3.
+
+### 4. Check (re-run)
+- `allow`: in place when every rule above is in its array. `ask`: in place when no rule in `owned` is left.
+
+### 5. Record
+- `status`: `added` (rules added or removed), `already-present`, or `skipped` (Claude Code not targeted).
+- `targets`: settings file path.
+- `owned`: rules this action added.
 
 ## caveman
 - mode: ask. Offer it only when caveman is missing for a targeted agent.

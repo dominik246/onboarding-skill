@@ -42,7 +42,7 @@ Location: `<root>/.onboarding/state.json`. Git-ignored by `<root>/.onboarding/.g
 | `packs.<pack>.defaults_snapshot` | Spot changed defaults in pack's `questions.md`. |
 | `packs.<pack>.source_text` | Spot hand edits to `.onboarding/<pack>.md`. |
 | `packs.<pack>.copies` | Spot copies that drifted or went missing. Agent detect also ignores these paths. |
-| `packs.<pack>.actions` | Result of each setup action from pack's `setup.md`. Re-runs use it to check action still in place. `status` is `added`, `already-present`, `declined`, `not-applicable`, `not-offered`, `snippet-shown` or `skipped`, as each action's own Record step lists. |
+| `packs.<pack>.actions` | Result of each setup action from pack's `setup.md`. Re-runs use it to check action still in place. `status` is `added`, `already-present`, `declined`, `not-applicable`, `not-offered`, `snippet-shown` or `skipped`, as each action's own Record step lists. With `skipped`, also record `reason`: `user-skipped`, `not-targeted` or `missing-prerequisite` (plus the error in `detail`). Re-run (core `SKILL.md`, Step 3b) uses it to decide whether to retry. |
 | `packs.<pack>.frozen` | Files user chose to keep after hand edit. Skipped on write, asked about again on next re-run. |
 
 - Store text itself, not hashes. Agent compares text better than it computes hashes.

@@ -4,6 +4,34 @@ Core run these in project scope only (Step 3b in core `SKILL.md`).
 - `<repo root>`: nearest folder upward that hold `.git`, or current folder if none.
 - **Search** below = search under `<repo root>`, skip `bin/`, `obj/`, `node_modules/` and `.git/`.
 
+### Running `dotnet`
+Every `dotnet ...` command in this file, and in setup files of packs that build on this one (`dotnet-tests`, `dotnet-efcore`, ...), runs the way `common`'s `tool_runtime` answer says. **`<dotnet>`** below means that command. CI workflow files this file writes are not affected: they run on CI runners, not on user's machine.
+
+**`tool_runtime = native`:** `<dotnet>` is plain `dotnet` on host.
+
+**`tool_runtime = docker`:** `<dotnet>` runs in .NET SDK container, never on host. Host SDK, installed or not, doesn't matter: don't check it, don't use it, don't install one. Missing host SDK is expected, not an error.
+1. **Image tag.** `global.json` at `<repo root>` pins `sdk.version`? Tag is that version (`mcr.microsoft.com/dotnet/sdk:10.0.100`). No `global.json`: `<major>.0` of highest `TargetFramework` in project files (`net10.0` gives `10.0`). No project files: current LTS, `10.0`.
+2. **Dev compose file.** Look at `<repo root>` for `compose.dev.yaml`, `compose.dev.yml`, `docker-compose.dev.yml`, `docker-compose.override.yml`, `compose.yaml` or `docker-compose.yml`, in that order. One has a service whose image is `mcr.microsoft.com/dotnet/sdk:*`? Use it: `<dotnet>` = `docker compose -f <file> run --rm <service> dotnet`. Its tag differs from step 1? Say so in report; don't change file.
+3. **No such service:** `<dotnet>` = `docker run --rm -v "<repo root>://src" -w //src -v onboarding-nuget://root/.nuget/packages -v onboarding-dotnet-tools://root/.dotnet/toolResolverCache mcr.microsoft.com/dotnet/sdk:<tag> dotnet`.
+   - Both named volumes are needed. Each `docker run --rm` is a fresh container: without `onboarding-dotnet-tools`, a local tool installed in one run fails in the next with "Run dotnet tool restore". Still get that message (new machine, volume removed)? Run `<dotnet> tool restore` once, then retry.
+   - Double slash (`//src`, `//root`) is on purpose: Git Bash on Windows rewrites `/src` into `C:/Program Files/Git/src`, and Docker accepts `//src` from every shell.
+   - Linux host: add `--user "$(id -u):$(id -g)" -e HOME=/tmp` and mount both volumes under `//tmp` instead of `//root`, so files container writes in repo stay user's.
+   - Paths in tool output start with `/src/`: that is `<repo root>`.
+   - In report, say SDK image is not in a dev compose file yet. `common`'s Docker rule has agent add it there when it next works on project.
+4. **Check** (replaces every "`dotnet --version` fail" check below): `docker info` fails? Docker isn't running or not installed: record action `status: skipped`, report "Docker isn't running" (not "SDK not found"). Else run `<dotnet> --version`. Pull fails because tag doesn't exist (pinned SDK not published as image)? Try `<major>.<minor>` tag once and run `<dotnet> --version` again. SDK in it doesn't satisfy `global.json`'s `rollForward`? `dotnet` itself fails, so this check catches it. Still fails: record `status: skipped`, report pinned version and error. Never change `global.json` to make it pass.
+5. Resolve `<dotnet>` once per run, before first action that needs it. Reuse it everywhere. Version numbers this file reads from `dotnet --version` come from `<dotnet> --version`.
+6. Docker commands need user's OK unless `common`'s `docker_permission` answer is `allow`. Then run them with no ask.
+
+### Tool manifest
+Every action here that installs a local tool (`csharpier`, `slopwatch`, and `stryker` in `dotnet-tests` pack) uses one manifest, **`<manifest>`**. Resolve it once per run, before first install:
+1. `<repo root>/.config/dotnet-tools.json` exists: `<manifest>` is that file. `dotnet` itself reads it first.
+2. Else `<repo root>/dotnet-tools.json` exists: `<manifest>` is that file. Don't move it.
+3. Neither exists: create it in `.config/` with `<dotnet> new tool-manifest -o .config`. SDK 10 and later create it at `<repo root>` when `-o` is left out, so always pass it. `<manifest>` is `.config/dotnet-tools.json`.
+4. Both exist: use `.config/` one (step 1). In report, say root `dotnet-tools.json` is a second manifest and tools in it still work, but new tools go to `.config/`. Don't merge or delete it.
+- Install with `<dotnet> tool install <package> --tool-manifest <manifest>` (path relative to `<repo root>`), never without `--tool-manifest`.
+- Only these two paths count. Manifest deeper in repo (in a project folder) belongs to that folder: leave it alone.
+- Record `<manifest>` path as `manifest` in action's state.
+
 ## editorconfig
 - mode: ask. Offer only when no `.editorconfig` exist.
 - scope: project
@@ -74,10 +102,10 @@ Ask user (with question tool if agent has one):
 - scope: project
 
 ### 1. Check
-1. If `dotnet --version` fail (no SDK on PATH, or `global.json` pin SDK not installed): record `status: skipped`, report error (and pinned version, if any), go to step 5.
+1. SDK check from "Running `dotnet`" (top of this file) fails: record `status: skipped`, report its error (and pinned version, if any), go to step 5.
 2. Find test projects: every `*.csproj` that ref `TUnit`, `xunit.v3*`, `xunit`, `NUnit`, `MSTest*` or `Microsoft.NET.Test.Sdk`, or set `<IsTestProject>true</IsTestProject>`.
 3. Decide `runner_ok`: may `"test": { "runner": "Microsoft.Testing.Platform" }` be set? It switch every test project to Microsoft.Testing.Platform, and VSTest-only project stop running.
-   - Selected SDK (`dotnet --version`) older than 10: `runner_ok = no`. Setting need .NET 10 SDK.
+   - Selected SDK (`<dotnet> --version`) older than 10: `runner_ok = no`. Setting need .NET 10 SDK.
    - No test projects yet: `runner_ok = yes`. New test projects run on Microsoft.Testing.Platform (TUnit need it; `dotnet-tests` pack set up xUnit v3 and NUnit for it too).
    - Every test project ref `TUnit`, ref `xunit.v3.mtp-v1`/`xunit.v3.mtp-v2`, or set `UseMicrosoftTestingPlatformRunner`, `EnableMSTestRunner` or `EnableNUnitRunner` to `true`: `runner_ok = yes`.
    - Else `runner_ok = no`. List projects still on VSTest.
@@ -91,7 +119,7 @@ Ask user (with question tool if agent has one):
   ```json
   {
     "sdk": {
-      "version": "<dotnet --version>",
+      "version": "<output of <dotnet> --version>",
       "rollForward": "latestFeature"
     },
     "test": {
@@ -112,7 +140,7 @@ Ask user (with question tool if agent has one):
 - Record `status: already-present`.
 
 ### 4. Don't
-- No install SDK. Pinned one missing? Report it and download page.
+- No install SDK. Pinned one missing on host with `tool_runtime = native`? Report it and download page. With `tool_runtime = docker`, host SDK is never needed: only a missing image matters (see "Running `dotnet`").
 - No bump `sdk.version` in existing file.
 
 ### 5. Record
@@ -138,7 +166,7 @@ Central Package Management (CPM) keep every package version in one `Directory.Pa
 1. Any `Directory.Packages.props` set `<ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>`: record `status: already-present`, go to step 6.
 2. Any project use `packages.config`: record `status: not-applicable`, report "CPM needs PackageReference; migrate packages.config first", go to step 6.
 3. No `*.csproj` yet: go to step 3 with "no projects" question.
-4. If `dotnet --version` fail: record `status: skipped`, go to step 6.
+4. SDK check from "Running `dotnet`" fails: record `status: skipped`, go to step 6.
 
 ### 2. Audit (read only)
 In every `*.csproj`, and every `.props`/`.targets` file they import, collect each `PackageReference` with version (attribute or child element). Note:
@@ -312,18 +340,18 @@ Managed block already use existing version (step 1), so removing these change no
 - run after `editorconfig` action, since step 5 edit `.editorconfig`
 
 ### 1. Check
-1. Look for tool manifests under `<repo root>`: `.config/dotnet-tools.json` and `dotnet-tools.json`.
+1. Look at both manifest paths in "Tool manifest" (top of this file): `<repo root>/.config/dotnet-tools.json` and `<repo root>/dotnet-tools.json`.
 2. Any manifest list `csharpier` under `tools`:
    - Record `status: already-present`, with manifest path and version.
    - Change nothing in manifest, go to step 5.
-3. If `dotnet --version` fail (no SDK on PATH):
+3. SDK check from "Running `dotnet`" (top of this file) fails:
    - Record `status: skipped`.
-   - Report "CSharpier skipped: dotnet SDK not found".
+   - Report "CSharpier skipped: " and the check's reason (Docker isn't running, or SDK not found).
    - Go to step 5.
 
 ### 2. Install (from `<repo root>`)
-1. `<repo root>/.config/dotnet-tools.json` not exist? Run `dotnet new tool-manifest`.
-2. Run `dotnet tool install csharpier`. It install latest stable version and pin it in manifest.
+1. Resolve `<manifest>` as "Tool manifest" says. It creates `.config/dotnet-tools.json` only when neither manifest exists.
+2. Run `dotnet tool install csharpier --tool-manifest <manifest>`. It install latest stable version and pin it in manifest.
 3. Install fail (offline, feed error, ...):
    - Record `status: skipped`.
    - Report error, leave manifest as is.
@@ -380,18 +408,18 @@ Every case: change nothing outside block.
 - Slopwatch catch shortcuts agent take to make build or test pass: skipped tests, hushed warnings, empty `catch` blocks, delays in tests, `NoWarn` in project files, Central Package Management bypass, and `dynamic`. Template tell agents to run it when they review PR. For Claude Code, hook also run it after every edit (step 4).
 
 ### 1. Check
-1. Look for tool manifests under `<repo root>`: `.config/dotnet-tools.json` and `dotnet-tools.json`.
+1. Look at both manifest paths in "Tool manifest" (top of this file): `<repo root>/.config/dotnet-tools.json` and `<repo root>/dotnet-tools.json`.
 2. Any manifest list `slopwatch.cmd` under `tools`:
    - Record `status: already-present`, with manifest path and version.
    - Change nothing in manifest, go to step 4.
-3. If `dotnet --version` fail (no SDK on PATH):
+3. SDK check from "Running `dotnet`" (top of this file) fails:
    - Record `status: skipped`.
-   - Report "Slopwatch skipped: dotnet SDK not found".
+   - Report "Slopwatch skipped: " and the check's reason (Docker isn't running, or SDK not found).
    - Go to step 4.
 
 ### 2. Install (from `<repo root>`)
-1. `<repo root>/.config/dotnet-tools.json` not exist? Run `dotnet new tool-manifest`.
-2. Run `dotnet tool install Slopwatch.Cmd`. It install latest stable version and pin it in manifest.
+1. Resolve `<manifest>` as "Tool manifest" says. It creates `.config/dotnet-tools.json` only when neither manifest exists.
+2. Run `dotnet tool install Slopwatch.Cmd --tool-manifest <manifest>`. It install latest stable version and pin it in manifest.
 3. Install fail (offline, feed error, ...):
    - Record `status: skipped`.
    - Report error, leave manifest as is.
@@ -445,6 +473,15 @@ Docs: Claude Code https://code.claude.com/docs/en/hooks, Codex https://learn.cha
    On macOS and Linux command is `sh "<home>/.onboarding/slopwatch-hook.sh" additional_context`.
 
    `<home>` is user's home folder, written out full with forward slashes. `timeout` and `timeoutSec` are in seconds.
+
+   **`tool_runtime = docker`:** host has no SDK, so hook must run Slopwatch in container. In every hook command above and in both wrapper scripts below, replace `dotnet slopwatch analyze -d <root> --hook` with:
+   ```
+   docker run --rm -i -v "<root>://src" -w //src -v onboarding-nuget://root/.nuget/packages -v onboarding-dotnet-tools://root/.dotnet/toolResolverCache mcr.microsoft.com/dotnet/sdk:<tag> sh -c "dotnet tool restore >/dev/null && dotnet slopwatch analyze -d //src --hook"
+   ```
+   - `<root>` is what that command passed to `-d` before. Keep the double slashes: Claude Code runs hooks through Git Bash on Windows, which rewrites `/src`. `-i` passes hook's stdin to Slopwatch. `<tag>` and Linux `--user` flags as in "Running `dotnet`".
+   - Dev compose file has SDK service? Use `docker compose -f <file> run --rm -T <service> sh -c "..."` instead.
+   - `docker run` passes Slopwatch's exit code and stderr through, so exit 2 still reaches agent. Findings name files as `/src/...`.
+   - Container start adds a second or two per edit; raise `timeout`/`timeoutSec` to 120.
 4. **Wrapper scripts** (when `copilot` or `cursor` hook is `added` or `already-present`): Copilot and Cursor show hook's exit 2 to user, not to model. Only JSON field on stdout reach model, so these hooks run wrapper. Write both files in `<home>/.onboarding/`, outside every repo; replace them if text differ:
 
    `slopwatch-hook.ps1`
@@ -538,7 +575,7 @@ jobs:
       - run: dotnet slopwatch analyze -d . --fail-on warning
 ```
 - `global.json` at `<repo root>`? Drop `with:` block. `setup-dotnet` read `global.json` on its own.
-- None: `<major>` is major version from `dotnet --version`.
+- None: `<major>` is major version from `<dotnet> --version`.
 - `--fail-on warning` fail on warnings as well as errors (strict mode).
 
 Azure Pipelines snippet (for report only):
@@ -617,8 +654,8 @@ jobs:
       - run: dotnet test --no-build --coverage --coverage-output-format cobertura
 ```
 Change before write:
-- `global.json` at `<repo root>`? Drop `with:` block of `setup-dotnet`; it read `global.json`. None: `<major>` is major version from `dotnet --version`.
-- No tool manifest (`.config/dotnet-tools.json`): drop `dotnet tool restore`.
+- `global.json` at `<repo root>`? Drop `with:` block of `setup-dotnet`; it read `global.json`. None: `<major>` is major version from `<dotnet> --version`.
+- No tool manifest (neither `.config/dotnet-tools.json` nor `dotnet-tools.json` at `<repo root>`): drop `dotnet tool restore`.
 - CSharpier in tool manifest: replace `dotnet format` step with `dotnet format style --verify-no-changes --no-restore`, `dotnet format analyzers --verify-no-changes --no-restore` and `dotnet csharpier check .`.
 - Tests on VSTest (no `test.runner` in `global.json`): replace test step with `dotnet test --no-build --collect:"XPlat Code Coverage"`.
 - More than one solution at root: pass solution file to `restore`, `build`, `format` and `test`.
@@ -647,7 +684,7 @@ Not an action: Step 3b skip it. Health checks core run on every re-run (core `SK
 
 | Check | How | Not ok when |
 |---|---|---|
-| .NET SDK | `dotnet --version`, `dotnet --list-sdks` | no SDK; or `global.json` pin SDK not installed (fail) |
+| .NET SDK | `<dotnet> --version` (see "Running `dotnet`"); native also `dotnet --list-sdks` | native: no SDK, or `global.json` pin SDK not installed (fail). Docker: Docker not running, or no image for pinned SDK (fail). Never report missing host SDK as fail in docker mode |
 | SDK is current | selected SDK's major version | older than newest supported LTS (warn) |
 | Local tools restore | `dotnet tool restore` | it fail: manifest name tool or version that can't be fetched (fail) |
 | Pinned tools present | tool manifest has `csharpier`, `slopwatch.cmd` where those actions recorded `added` or `already-present` | one gone (warn; action re-add it this run) |

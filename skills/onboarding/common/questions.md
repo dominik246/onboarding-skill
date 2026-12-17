@@ -2,15 +2,11 @@
 
 Same format as any pack's `questions.md`.
 
-## agent_in_commits
-- prompt: Should commit messages credit the agent or AI tool (a `Co-Authored-By:` trailer, for example)?
+## agent_credit
+- prompt: Should commits and PR bodies credit the agent or AI tool (a `Co-Authored-By:` trailer, a "Generated with <tool>" line)?
 - type: bool
 - default: no
-
-## agent_in_pr
-- prompt: Should PR bodies say the agent or AI tool wrote or co-wrote the PR ("Generated with <tool>", for example)?
-- type: bool
-- default: no
+- default_from: `yes` when state still holds the old answers `agent_in_commits` and `agent_in_pr` from before they were merged into this question, and both are `yes`.
 
 ## pr_assign_self
 - prompt: When the agent opens a PR, should it assign the PR to you (your own account on the git host)?
@@ -22,6 +18,13 @@ Same format as any pack's `questions.md`.
 - type: choice
 - options: docker | native
 - default: docker
+
+## docker_permission
+- prompt: Agents will run Docker (SDK, tools, databases) often. May they run `docker` commands without asking you each time? `allow` counts as your OK for every later run. It is broad: `docker run` can mount any folder of this machine. Removing volumes, images or containers, `docker push` and `docker login` still ask. `ask` makes them ask every time.
+- type: choice
+- options: allow | ask
+- default: ask
+- when: tool_runtime = docker
 
 ## agent_teams
 - prompt: Turn on Claude Code agent teams (teammates)? Experimental, uses many more tokens. Sets `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`. Only Claude Code has this switch; other agents run delegated agents without one.

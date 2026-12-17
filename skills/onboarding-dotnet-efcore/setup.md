@@ -3,6 +3,7 @@
 Core run these in project scope only (Step 3b in core `SKILL.md`).
 - `<repo root>`: nearest folder up that hold `.git`, or current folder if none.
 - **Search** below mean search under `<repo root>`, skip `bin/`, `obj/`, `node_modules/` and `.git/`.
+- Run every `dotnet ...` command below as "Running `dotnet`" in `dotnet` pack's setup.md says: on host, or in SDK container when `common`'s `tool_runtime` is `docker`.
 
 ## migrations_ca1707
 - mode: silent. Never ask user anything about this action.

@@ -125,11 +125,13 @@ Do this step only if pack has a `setup.md`. It lists actions that change files o
 2. Run each action in order, exactly as its `setup.md` section says. `## doctor` section is not an action; skip it here.
    - Action marked **silent** runs with no ask.
    - Action already in place counts as done. Don't change it.
+   - Action may read answers of `common` and of packs its pack requires (`tool_runtime`, for example). They are asked first (see order in Step 1).
 3. **On a re-run,** check each action recorded in `state.packs.<pack>.actions`:
    - Still in place: report "ok".
    - Changed by hand: list it in change report, then apply again same way. Silent action is applied again with no ask.
    - Managed text block gone from config file (`.gitignore`, `.editorconfig`) counts as changed by hand: write it again.
    - Removed by hand (tool, package or hook action added is gone): list it in change report and ask whether to put it back, even for silent action. User may have removed it on purpose. **Put back:** apply again. **Leave it out:** record `status: declined`.
+   - Recorded as `skipped`: action's own text says what a skip means, and that wins. User picked **Skip** and action says don't ask again (`caveman`, `context7`, `context_mode`): leave it. Skipped because agent wasn't targeted: decide again from this run's targets. Any other skip (no SDK, Docker not running, install or pull failed): run it again from its first step, as on a first run, since what was missing may be there now. Use `reason` from state when present; older state has none, so go by action's text.
    - Recorded as `declined`: don't apply or ask again, unless action's own Re-run section says to ask. List in change report as "declined earlier". Apply only if user asks.
    - Action driven by a question's answer (`agent_teams` or `attribution`, for example) follows answer, not these rules: re-asked question already lets user change it.
 4. Record each action's result in `state.packs.<pack>.actions` (see `state-schema.md`).

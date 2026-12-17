@@ -31,9 +31,14 @@
 - The gate runs the same commands an agent runs locally. Never add `continue-on-error`, skip a step, or lower a threshold to get a PR green; fix the cause.
 - Pin the SDK through `global.json` (`actions/setup-dotnet` reads it), so CI and local builds use the same SDK.
 
+## Local tool manifest
+- A repo has one local tool manifest, `<manifest>`: `.config/dotnet-tools.json` if it exists, else `dotnet-tools.json` at the repo root. Both exist? Use `.config/` (`dotnet` reads it first) and leave the root one alone.
+- Neither exists: create it in `.config/` with `dotnet new tool-manifest -o .config`. SDK 10 and later put it at the repo root when `-o` is left out.
+- Install every local tool with `--tool-manifest <manifest>`, so it lands in that file and never starts a second manifest.
+
 ## PR reviews: run Slopwatch
 - When reviewing a PR, check out its branch and run Slopwatch (`dotnet slopwatch`) from the repo root. It catches shortcuts that make a build or test pass: skipped tests, suppressed warnings, empty `catch` blocks, delays in tests, `NoWarn` in project files, Central Package Management bypass, and `dynamic`.
-- Slopwatch is a local tool in the repo's tool manifest. Run `dotnet tool restore` first. If it's missing, add it with `dotnet new tool-manifest` (only when `.config/dotnet-tools.json` doesn't exist) and `dotnet tool install Slopwatch.Cmd`.
+- Slopwatch is a local tool in the repo's tool manifest. Run `dotnet tool restore` first. If it's missing, add it with `dotnet tool install Slopwatch.Cmd --tool-manifest <manifest>` (see "Local tool manifest").
 - With `.slopwatch/baseline.json` in the repo: run `dotnet slopwatch analyze -d . --fail-on warning`. It reports only issues the baseline doesn't already hold.
 - Without a baseline: run `dotnet slopwatch analyze -d . --no-baseline --output json`, and keep only findings in files the PR changed (`git diff --name-only <base-branch>...HEAD`). Don't create the baseline as part of the review.
 - Exit code 1 means findings, not a broken tool. Report each one as a review finding with its rule ID, file and line. Exit code 2 without `--hook` means bad input, such as a missing or outdated baseline: read the message.

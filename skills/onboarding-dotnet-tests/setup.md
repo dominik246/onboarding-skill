@@ -3,6 +3,7 @@
 Core run these in project scope only (Step 3b in core `SKILL.md`).
 - `<repo root>`: nearest folder up that hold `.git`, or current folder if none.
 - **Search** below mean search under `<repo root>`, skip `bin/`, `obj/`, `node_modules/` and `.git/`.
+- Run every `dotnet ...` command below as "Running `dotnet`" in `dotnet` pack's setup.md says: on host, or in SDK container when `common`'s `tool_runtime` is `docker`.
 
 ## stryker
 - mode: silent. Never ask user anything about this action, except core's re-run question when user removed it by hand.
@@ -11,18 +12,18 @@ Core run these in project scope only (Step 3b in core `SKILL.md`).
 - run after `csharpier` action of `dotnet` pack (that one run first). It may already have made tool manifest.
 
 ### 1. Check
-1. Look for tool manifests under `<repo root>`: `.config/dotnet-tools.json` and `dotnet-tools.json`.
+1. Look at both manifest paths in "Tool manifest" (top of `dotnet` pack's setup.md): `<repo root>/.config/dotnet-tools.json` and `<repo root>/dotnet-tools.json`.
 2. If any manifest list `dotnet-stryker` under `tools`:
    - Record `status: already-present`, with manifest path and version.
    - Change nothing in manifest, go to step 4.
-3. If `dotnet --version` fail (no SDK on PATH):
+3. SDK check from "Running `dotnet`" (top of `dotnet` pack's setup.md) fails:
    - Record `status: skipped`.
-   - Report "Stryker skipped: dotnet SDK not found".
+   - Report "Stryker skipped: " and the check's reason (Docker isn't running, or SDK not found).
    - Go to step 4.
 
 ### 2. Install (from `<repo root>`)
-1. If `<repo root>/.config/dotnet-tools.json` not exist, run `dotnet new tool-manifest`.
-2. Run `dotnet tool install dotnet-stryker`. This install latest stable version and pin it in manifest.
+1. Resolve `<manifest>` as "Tool manifest" in `dotnet` pack's setup.md says. It creates `.config/dotnet-tools.json` only when neither manifest exists.
+2. Run `dotnet tool install dotnet-stryker --tool-manifest <manifest>`. This install latest stable version and pin it in manifest.
 3. If install fail (offline, feed error, ...):
    - Record `status: skipped`.
    - Report error, leave manifest as is.

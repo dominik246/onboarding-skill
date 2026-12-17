@@ -1,6 +1,6 @@
 ---
 name: onboarding-dotnet
-description: .NET base onboarding pack. Write user's personal .NET rules for SDK and repo (.slnx, NuGet packages, formatting, CI quality gate, Slopwatch) for every coding agent, and set up .NET tooling. Other onboarding-dotnet-* packs build on it. Need core `onboarding` skill; install it if missing. Also hold .NET 11 facts: runtime, library, SDK, ASP.NET, EF Core and compiler changes, each tagged .NET 10 or 11-only. Use when the user says onboard .NET, set up .NET, or re-run .NET onboarding, and when code targets net11.0, when upgrading from net10.0, or when the user asks what .NET 11 adds.
+description: ".NET base onboarding pack. Write user's personal .NET rules for SDK and repo (.slnx, NuGet packages, formatting, CI quality gate, Slopwatch) for every coding agent, and set up .NET tooling. Other onboarding-dotnet-* packs build on it. Need core `onboarding` skill; install it if missing. Also hold .NET 11 facts: runtime, library, SDK, ASP.NET, EF Core and compiler changes, each tagged .NET 10 or 11-only. Use when the user says onboard .NET, set up .NET, or re-run .NET onboarding, and when code targets net11.0, when upgrading from net10.0, or when the user asks what .NET 11 adds."
 ---
 
 # Onboarding pack: .NET

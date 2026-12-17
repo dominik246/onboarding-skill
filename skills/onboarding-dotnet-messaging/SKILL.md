@@ -1,6 +1,6 @@
 ---
 name: onboarding-dotnet-messaging
-description: .NET messaging onboarding pack. Write user's personal rules for events and background jobs: outbox, idempotent consumers, event contracts, dead-letter queues, scheduled jobs. Builds on onboarding-dotnet-extensions. Use when the user says onboard .NET messaging, or re-run messaging onboarding.
+description: ".NET messaging onboarding pack. Write user's personal rules for events and background jobs: outbox, idempotent consumers, event contracts, dead-letter queues, scheduled jobs. Builds on onboarding-dotnet-extensions. Use when the user says onboard .NET messaging, or re-run messaging onboarding."
 ---
 
 # Onboarding pack: .NET messaging

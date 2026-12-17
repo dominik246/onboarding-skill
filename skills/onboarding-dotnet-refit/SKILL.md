@@ -1,6 +1,6 @@
 ---
 name: onboarding-dotnet-refit
-description: Refit onboarding pack. Write user's personal rules for outgoing HTTP calls with Refit: typed clients, retries, timeouts, auth and errors. Builds on onboarding-dotnet-extensions. Use when the user says onboard Refit, or re-run Refit onboarding.
+description: "Refit onboarding pack. Write user's personal rules for outgoing HTTP calls with Refit: typed clients, retries, timeouts, auth and errors. Builds on onboarding-dotnet-extensions. Use when the user says onboard Refit, or re-run Refit onboarding."
 ---
 
 # Onboarding pack: Refit

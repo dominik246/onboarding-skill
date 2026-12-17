@@ -1,6 +1,6 @@
 ---
 name: onboarding-dotnet-aspnetcore
-description: ASP.NET Core onboarding pack. Write user's shared web API rules: error handling with ProblemDetails, production hardening, auth, rate limiting, caching, Scalar. Pair with one endpoint pack (onboarding-dotnet-fastendpoints, -minimalapi or -controllers). Builds on onboarding-dotnet-extensions. Use when the user says onboard ASP.NET Core, or re-run ASP.NET Core onboarding.
+description: "ASP.NET Core onboarding pack. Write user's shared web API rules: error handling with ProblemDetails, production hardening, auth, rate limiting, caching, Scalar. Pair with one endpoint pack (onboarding-dotnet-fastendpoints, -minimalapi or -controllers). Builds on onboarding-dotnet-extensions. Use when the user says onboard ASP.NET Core, or re-run ASP.NET Core onboarding."
 ---
 
 # Onboarding pack: ASP.NET Core

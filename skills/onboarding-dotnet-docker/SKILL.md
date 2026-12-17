@@ -1,6 +1,6 @@
 ---
 name: onboarding-dotnet-docker
-description: .NET Docker onboarding pack. Write user's own rules for container images of .NET apps: SDK container publish, when Dockerfile is needed, and Docker anti-patterns. Build on onboarding-dotnet. Use when the user says onboard .NET Docker or containers, or re-run Docker onboarding.
+description: ".NET Docker onboarding pack. Write user's own rules for container images of .NET apps: SDK container publish, when Dockerfile is needed, and Docker anti-patterns. Build on onboarding-dotnet. Use when the user says onboard .NET Docker or containers, or re-run Docker onboarding."
 ---
 
 # Onboarding pack: Docker
